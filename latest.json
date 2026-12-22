@@ -1,8 +1,8 @@
 {
-  "version": "1.26.0",
+  "version": "1.27.0",
   "url": "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/picker.py",
-  "sha256": "0e7ad5afc16c885f508281839b68acc3079614faa9524b39dda9f947a73910b1",
-  "notes": "# 1.26.0\n- 폰 이름 옆 폰 모양을 누르면 화면 미러링.\n- 녹화 소리는 \"화면 녹화\"를 누르면 창에서 골라요.\n- 사진 크기 조절 막대를 새로 꾸몄어요.",
-  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.26.0/MirrorAndPick-Setup-1.26.0.exe",
-  "installer_sha256": "01fceefa1d84fe11b4a7122397121aa272cc87424f43de7c92c2b371af814f45"
+  "sha256": "99901dc61671eb8e09bf91360ef8272002bca911ef4c789b84393f62668da8a9",
+  "notes": "# 1.27.0\n- \"클립보드 폰 전송\" 버튼: PC 에서 캡처·복사한 그림을 폰 갤러리(MirrorPick 폴더)에 바로 넣어요.",
+  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.27.0/MirrorAndPick-Setup-1.27.0.exe",
+  "installer_sha256": "6af2fc8713604a4997631a73941336f57ce822007e05ebc68fc143bb5f0e8bce"
 }

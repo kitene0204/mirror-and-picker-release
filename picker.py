@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-APP_VERSION = "1.26.0"
+APP_VERSION = "1.27.0"
 # 자동 업데이트: 공개 저장소의 latest.json 을 확인한다 (DragShift 와 같은 방식)
 UPDATE_URL = "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/latest.json"
 
@@ -1176,6 +1176,8 @@ class App(tk.Tk):
             if cmd == self.mirror:                     # 미러링 바로 아래에 녹화 버튼과 소리 고르기
                 self.rec_btn = FlatButton(side, "⏺   화면 녹화", self.toggle_record, kind="nav", anchor="w", padx=22, pady=5)
                 self.rec_btn.pack(fill="x")
+                FlatButton(side, "📋   클립보드 폰 전송", self.send_clipboard, kind="nav", anchor="w",
+                           padx=22, pady=5).pack(fill="x")
 
         self.hk_lbl = tk.Label(side, text="", bg=PANEL, fg=OK, font=(FONT, 10, "bold"))
         self.hk_lbl.pack(side="bottom", anchor="w", padx=22)
@@ -3253,6 +3255,56 @@ class App(tk.Tk):
         self.sms_entry.delete(0, "end")
         self.set_attach([])
         threading.Thread(target=self._sms_send, args=(number, t["name"], text, files), daemon=True).start()
+
+    clip_busy = False
+
+    def send_clipboard(self):
+        """PC 에서 캡처·복사해 둔 그림(또는 그림 파일)을 폰 갤러리(MirrorPick 폴더)에 넣는다."""
+        if self.clip_busy:
+            return
+        from PIL import ImageGrab
+        try:
+            got = ImageGrab.grabclipboard()
+        except Exception:
+            got = None
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        files = []
+        if isinstance(got, list):                                   # 탐색기에서 복사한 그림 파일들
+            files = [(f, f"clip_{stamp}_{n}{Path(f).suffix.lower()}") for n, f in enumerate(got, 1)
+                     if os.path.isfile(f) and Path(f).suffix.lower() in self.IMG_EXT]
+        elif got is not None:
+            tmp = CACHE / "clip.png"
+            got.save(tmp, "PNG")
+            files = [(str(tmp), f"clip_{stamp}.png")]
+        if not files:
+            self.status.set("클립보드에 그림이 없어요. 먼저 캡처(Win+Shift+S)하거나 그림을 복사해 주세요.")
+            self.toast("클립보드에 그림이 없어요", "먼저 캡처(Win+Shift+S)하거나 그림을 복사해 주세요.")
+            return
+        self.clip_busy = True
+        self.status.set("클립보드 그림을 폰으로 보내는 중…")
+
+        def work():
+            try:
+                serial = find_serial()
+                if not serial:
+                    self.set_status("폰을 못 찾았어요. USB 연결을 확인해 주세요.")
+                    return
+                rdir, ok = "/sdcard/Pictures/MirrorPick", 0
+                adb("shell", "mkdir", "-p", rdir, serial=serial)
+                for local, name in files:
+                    if adb("push", local, f"{rdir}/{name}", serial=serial, timeout=300).returncode == 0:
+                        ok += 1
+                        adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+                            "-d", f"file://{rdir}/{name}", serial=serial)
+                if ok:
+                    self.set_status(f"✔ 그림 {ok}장을 폰 갤러리의 MirrorPick 폴더에 넣었어요. 첨부에서 맨 위에 보여요.")
+                    self.after(0, lambda: self.toast("폰으로 보냈어요", f"갤러리 → MirrorPick 에 {ok}장", accent=OK))
+                    self._load_albums(serial)
+                else:
+                    self.set_status("폰으로 보내지 못했어요. 연결을 확인하고 다시 눌러 주세요.")
+            finally:
+                self.clip_busy = False
+        threading.Thread(target=work, daemon=True).start()
 
     def _push_media(self, serial, path):
         ext = Path(path).suffix.lower() or ".jpg"

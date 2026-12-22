@@ -1,0 +1,8 @@
+{
+  "version": "1.18.0",
+  "url": "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/picker.py",
+  "sha256": "865bd7ba47b03b9f37baf002bd7f2f71966b311415a87ad52bfd86f729c47661",
+  "notes": "# 1.18.0\n- 설치판 자동 업데이트: 켤 때(그리고 트레이에 있는 동안 6시간마다) 새 버전이 있으면 알아서 설치하고 다시 켜요.",
+  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.18.0/MirrorAndPick-Setup-1.18.0.exe",
+  "installer_sha256": "62ae4bb31e00be07c80bf67b774e7ce7ec347db1c39bd9056561475f7e0ba1e0"
+}

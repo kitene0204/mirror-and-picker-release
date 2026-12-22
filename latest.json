@@ -1,8 +1,8 @@
 {
-  "version": "1.19.0",
+  "version": "1.21.0",
   "url": "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/picker.py",
-  "sha256": "ac7630afd71c650031194841dc6d46ec721bedc114eb5daf30d4a27cd3cce097",
-  "notes": "﻿# 1.19.0\n- 사진 탭 '전체 선택' 왼쪽에 '새로 고침' 버튼이 생겼어요.\n- 사진 화면을 보는 동안 20초마다 확인해서, 폰에서 달라진 게 있으면 알아서 다시 읽어요.",
-  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.19.0/MirrorAndPick-Setup-1.19.0.exe",
-  "installer_sha256": "f0c5c2f5d523f4aacfebeaf58a76c68ff54353a8e789e22fc69b4655e4b4e837"
+  "sha256": "b182d2b08fa4568c4c947d847bf7c03c2d5674c371c7cf9655f53fcee153f217",
+  "notes": "﻿# 1.21.0\n- 화면 녹화: 미러링 화면을 mp4 로 저장 (동영상\\MirrorAndPick). 폰소리·내 목소리를 골라 담을 수 있어요. 목소리는 ffmpeg 를 설치한 PC 에서 돼요.\n- 30분마다 새 버전을 확인해요. 창을 쓰는 중에는 알림만 주고, 닫아 두면 설치해요.",
+  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.21.0/MirrorAndPick-Setup-1.21.0.exe",
+  "installer_sha256": "0934ea8528ee424ee8dc18777a30c25ec4c68594dae7632483f5bfbf628c442d"
 }

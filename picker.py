@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-APP_VERSION = "1.19.0"
+APP_VERSION = "1.21.0"
 # 자동 업데이트: 공개 저장소의 latest.json 을 확인한다 (DragShift 와 같은 방식)
 UPDATE_URL = "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/latest.json"
 
@@ -245,6 +245,47 @@ def find_scrcpy():
         for f in base.rglob("scrcpy.exe"):
             return str(f)
     return None
+
+
+def find_ffmpeg(name="ffmpeg"):
+    """목소리 녹음·합치기에 쓰는 ffmpeg (PATH → winget 설치 위치 순)."""
+    p = shutil.which(name)
+    if p:
+        return p
+    base = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Packages"
+    return next((str(f) for f in base.rglob(name + ".exe")), None) if base.exists() else None
+
+
+def list_mics():
+    exe = find_ffmpeg()
+    if not exe:
+        return []
+    r = subprocess.run([exe, "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"],
+                       capture_output=True, creationflags=NOWIN, timeout=30)
+    return re.findall(r'"([^"]+)" \(audio\)', r.stderr.decode("utf-8", "replace"))
+
+
+def mix_voice(video, voice):
+    """녹화 영상에 PC 마이크 목소리를 합친다. 끝나는 시각을 맞춘다 (마이크가 조금 먼저 켜지므로)."""
+    exe, probe = find_ffmpeg(), find_ffmpeg("ffprobe")
+
+    def ask(f, *a):
+        r = subprocess.run([probe, "-v", "error", *a, "-of", "csv=p=0", str(f)], capture_output=True, creationflags=NOWIN)
+        return r.stdout.decode().strip()
+    skip = max(0.0, float(ask(voice, "-show_entries", "format=duration"))
+               - float(ask(video, "-show_entries", "format=duration")))
+    if ask(video, "-select_streams", "a", "-show_entries", "stream=index"):      # 폰 소리도 있으면 섞는다
+        audio = ["-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:normalize=0[a]", "-map", "0:v", "-map", "[a]"]
+    else:
+        audio = ["-map", "0:v", "-map", "1:a"]
+    out = video.with_name(video.stem + "_tmp.mp4")
+    r = subprocess.run([exe, "-v", "error", "-y", "-i", str(video), "-ss", f"{skip:.3f}", "-i", str(voice), *audio,
+                        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", str(out)], capture_output=True, creationflags=NOWIN)
+    if r.returncode != 0 or not out.exists():
+        out.unlink(missing_ok=True)
+        raise OSError(r.stderr.decode("utf-8", "replace")[-200:])
+    os.replace(out, video)
+    voice.unlink(missing_ok=True)
 
 
 # 다루지 않을 기기(다른 용도로 꽂아 둔 공기계 등): %LOCALAPPDATA%\PhonePhotoPicker\ignored.txt 에 한 줄에 하나씩 일련번호
@@ -1008,10 +1049,11 @@ class App(tk.Tk):
         self.after(200, self.sync)
         self.after(6000, self._watch_phone)
         self.after(12000, self._auto_refresh)
+        self.after(800, self.load_mics)
         self.after(9000, self._start_auto)
         self.after(3000, lambda: self.update_check(manual=False))
         self._start_tray(in_tray)
-        self.after(6 * 3600 * 1000, self._auto_update)
+        self.after(self.UPDATE_MS, self._auto_update)
 
     # ---------- 화면 만들기 ----------
     def _style(self):
@@ -1065,12 +1107,23 @@ class App(tk.Tk):
                           ("⚙   자동화", lambda: self.show_page("auto")),
                           ("📱   화면 미러링", self.mirror),
                           ("📶   무선 연결", self.wireless), ("⬆   업데이트", self.update_check)):
-            FlatButton(side, text, cmd, kind="nav", anchor="w", padx=22, pady=10).pack(fill="x")
+            b = FlatButton(side, text, cmd, kind="nav", anchor="w", padx=22, pady=5)
+            b.pack(fill="x")
+            if cmd == self.mirror:                     # 미러링 바로 아래에 녹화 버튼과 소리 고르기
+                self.rec_btn = FlatButton(side, "⏺   화면 녹화", self.toggle_record, kind="nav", anchor="w", padx=22, pady=5)
+                self.rec_btn.pack(fill="x")
+                row = tk.Frame(side, bg=PANEL)
+                row.pack(fill="x", padx=(34, 4))
+                self.rec_phone_btn = FlatButton(row, "", self.cycle_rec_phone, kind="nav", padx=8, pady=2)
+                self.rec_mic_btn = FlatButton(row, "", self.cycle_rec_mic, kind="nav", padx=8, pady=2)
+                for o in (self.rec_phone_btn, self.rec_mic_btn):
+                    o.configure(font=(FONT, 9), fg=SUB)
+                    o.pack(side="left")
 
         self.hk_lbl = tk.Label(side, text="", bg=PANEL, fg=OK, font=(FONT, 10, "bold"))
         self.hk_lbl.pack(side="bottom", anchor="w", padx=22)
-        tk.Label(side, text=f"v{APP_VERSION}", bg=PANEL, fg=SUB, font=(FONT, 9)).pack(side="bottom", anchor="w", padx=22, pady=16)
-        FlatButton(side, "⏻   완전히 종료", self.quit_app, kind="nav", anchor="w", padx=22, pady=8).pack(
+        tk.Label(side, text=f"v{APP_VERSION}", bg=PANEL, fg=SUB, font=(FONT, 9)).pack(side="bottom", anchor="w", padx=22, pady=6)
+        FlatButton(side, "⏻   완전히 종료", self.quit_app, kind="nav", anchor="w", padx=22, pady=4).pack(
             side="bottom", fill="x")
 
         # ── 오른쪽 본문 ──
@@ -1292,10 +1345,11 @@ class App(tk.Tk):
     # ---------- 업데이트 ----------
     def restart(self):
         release_instance(self.instance)                          # 새로 뜨는 앱이 '이미 실행 중'으로 보지 않게
-        subprocess.Popen([sys.executable, str(Path(__file__).resolve())], creationflags=NOWIN)
+        hidden = ["--tray"] if self.state() == "withdrawn" else []
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *hidden], creationflags=NOWIN)
         self.destroy()
 
-    def git_update(self, manual):
+    def git_update(self, manual, apply=True):
         """git 으로 받은 폴더: 새 커밋이 있으면 바로 받아 다시 켠다. 켤 때 자동 확인은 창 없이 알림만."""
         root = str(Path(__file__).resolve().parent)
 
@@ -1308,19 +1362,29 @@ class App(tk.Tk):
                 if git("fetch", "-q").returncode != 0:
                     raise OSError("인터넷 연결이나 GitHub 로그인을 확인해 주세요.")
                 n = int(git("rev-list", "--count", "HEAD..@{u}").stdout.decode().strip() or 0)
-                if not n:
+                disk = re.search(r'^APP_VERSION = "([^"]+)"', Path(__file__).read_text(encoding="utf-8-sig"), re.M)
+                stale = not n and disk and disk.group(1) != APP_VERSION     # 파일은 새것인데 켜진 앱이 옛것
+                if stale and not manual and git("status", "--porcelain", "--", "picker.py").stdout.strip():
+                    return                                                  # 고치는 중인 파일로는 저절로 켜지 않는다
+                if not n and not stale:
                     if manual:
                         self.after(0, lambda: messagebox.showinfo("업데이트", f"최신 버전이에요 (v{APP_VERSION})."))
                     return
                 if not manual:
-                    self.toast("새 버전이 있어요", "'업데이트'를 누르면 바로 받아서 다시 켜져요.")
+                    if not apply:
+                        self.toast("새 버전이 있어요", "'업데이트'를 누르거나 창을 닫아 두면 적용돼요.")
+                        return
+                    self.toast("새 버전 적용 중", "받아서 다시 켤게요.")
+                if stale:
+                    self.set_status(f"v{disk.group(1)} 로 다시 켜는 중…")
+                    self.after(800 if manual else 3000, self.restart)
                     return
                 self.set_status("새 버전을 받는 중…")
                 r = git("pull", "--ff-only", "-q")
                 if r.returncode != 0:
                     raise OSError(r.stderr.decode("utf-8", "replace")[:300])
                 self.set_status("✔ 받았어요. 다시 켜는 중…")
-                self.after(800, self.restart)
+                self.after(800 if manual else 3000, self.restart)
             except Exception as e:
                 if manual:
                     self.after(0, lambda m=str(e): messagebox.showerror("업데이트 실패", m))
@@ -1328,18 +1392,23 @@ class App(tk.Tk):
             self.status.set("새 버전을 확인하는 중…")
         threading.Thread(target=work, daemon=True).start()
 
-    def _auto_update(self):
-        """설치판: 트레이에 숨어 있을 때만 6시간마다 새 버전을 확인해 설치한다 (쓰는 중에는 끊지 않는다)."""
-        if FROZEN and self.state() == "withdrawn" and not self.busy:
-            self.installer_update(manual=False)
-        self.after(6 * 3600 * 1000, self._auto_update)
+    UPDATE_MS = 30 * 60 * 1000
 
-    def installer_update(self, manual):
+    def _auto_update(self):
+        """30분마다 새 버전 확인. 창을 숨겼거나 최소화했으면 바로 적용하고, 쓰는 중이면 알림만."""
+        if not self.busy and not self.album_busy and not self.rec_path and not self.rec_merging:
+            self.update_check(manual=False, apply=self.state() in ("withdrawn", "iconic"))
+        self.after(self.UPDATE_MS, self._auto_update)
+
+    def installer_update(self, manual, apply=True):
         def work():
             info = check_update()
             if not info or "installer_url" not in info:
                 if manual:
                     self.after(0, lambda: messagebox.showinfo("업데이트", f"최신 버전이에요 (v{APP_VERSION}).\n(인터넷이 안 되면 확인할 수 없어요)"))
+                return
+            if not manual and not apply:                     # 쓰는 중이면 끊지 않고 알림만
+                self.toast("새 버전이 있어요", f"v{info['version']} — '업데이트'를 누르거나 창을 닫아 두면 설치돼요.")
                 return
             if not manual:                                   # 자동: 알리고 바로 설치한다
                 self.toast("새 버전 설치 중", f"v{info['version']} 을 받아서 다시 켤게요.")
@@ -1362,12 +1431,12 @@ class App(tk.Tk):
             self.status.set("새 버전을 확인하는 중…")
         threading.Thread(target=work, daemon=True).start()
 
-    def update_check(self, manual=True):
+    def update_check(self, manual=True, apply=True):
         if FROZEN:
-            self.installer_update(manual)
+            self.installer_update(manual, apply)
             return
         if (Path(__file__).resolve().parent / ".git").exists():
-            self.git_update(manual)
+            self.git_update(manual, apply)
             return
         def work():
             info = check_update()
@@ -1445,6 +1514,10 @@ class App(tk.Tk):
             self.destroy()
 
     def destroy(self):
+        if self.rec_path:                              # 녹화 중에 끄면 파일부터 마무리
+            self.rec_path = None
+            self._close_mirror(wait=True)
+            self._stop_mic()
         if self.tray:
             self.tray.close()
         super().destroy()
@@ -4551,7 +4624,7 @@ class App(tk.Tk):
         threading.Thread(target=work, daemon=True).start()
 
     # ---------- 화면 미러링 · 폰에 입력 ----------
-    def mirror(self):
+    def mirror(self, record=None):
         """폰 화면을 PC 창으로 띄운다 (scrcpy). 창을 클릭하고 PC 키보드로 치면 폰에 입력된다."""
         if self.mirror_proc and self.mirror_proc.poll() is None:
             self.status.set("이미 미러링 창이 떠 있어요 ('폰 화면' 창).")
@@ -4566,11 +4639,176 @@ class App(tk.Tk):
         if not serial:
             self.status.set("폰을 못 찾았어요. USB 연결과 USB 디버깅 허용을 확인하세요.")
             return
+        extra = [f"--record={record}", "--show-touches"] if record else []
+        if record and not self.settings.get("rec_phone", True):
+            extra.append("--no-audio")                 # 폰 소리는 담지 않는다 (폰 스피커에서 난다)
         self.mirror_proc = subprocess.Popen(
-            [exe, "-s", serial, "--window-title", "폰 화면",
+            [exe, "-s", serial, "--window-title", "폰 화면", *extra,
              "--push-target=" + (self.settings.get("push_dir") or "/sdcard/Download").rstrip("/") + "/"],     # 끌어놓은 파일이 가는 폰 폴더
             creationflags=NOWIN)
         self.status.set("폰 화면을 띄웠어요. 창을 클릭하고 PC 키보드로 치세요 (한글은 아래 '폰에 입력' 칸이 편해요).")
+
+    # ---------- 화면 녹화 ----------
+    rec_path, rec_start, rec_stopping = None, 0.0, False
+    mic_proc, mic_file, mics, rec_merging = None, None, None, 0
+
+    # 녹화에 담을 소리 고르기
+    def load_mics(self):
+        def work():
+            found = list_mics()
+            self.after(0, lambda: (setattr(self, "mics", found), self._rec_labels()))
+        threading.Thread(target=work, daemon=True).start()
+
+    def rec_mic_name(self):
+        """고른 마이크 이름 (안 골랐으면 웹캠 마이크 → 첫 마이크). 끔이면 빈 글자."""
+        want = self.settings.get("rec_mic")
+        if want == "" or not self.mics:
+            return ""
+        if want in self.mics:
+            return want
+        return next((m for m in self.mics if "Webcam" in m), self.mics[0])
+
+    def _rec_labels(self):
+        on = self.settings.get("rec_phone", True)
+        self.rec_phone_btn.configure(text="🔊 폰소리 " + ("켬" if on else "끔"))
+        name = self.rec_mic_name()
+        inside = re.sub(r"^[^(]*\((.*)\)$", r"\1", name)
+        if self.mics is None:
+            text = "…"
+        elif not self.mics:
+            text = "없음" if find_ffmpeg() else "설치 필요"
+        else:
+            text = ("웹캠" if "Webcam" in name else inside[:7]) if name else "끔"
+        self.rec_mic_btn.configure(text="🎙 내 목소리 " + text)
+
+    def cycle_rec_phone(self):
+        if self.rec_path:
+            self.status.set("녹화 중에는 바꿀 수 없어요. 다음 녹화부터 적용돼요.")
+            return
+        self._set_setting("rec_phone", not self.settings.get("rec_phone", True))
+        self._rec_labels()
+
+    def cycle_rec_mic(self):
+        """누를 때마다: 마이크1 → 마이크2 → … → 빼기"""
+        if self.rec_path:
+            self.status.set("녹화 중에는 바꿀 수 없어요. 다음 녹화부터 적용돼요.")
+            return
+        if not find_ffmpeg():
+            messagebox.showinfo("ffmpeg가 필요해요", "내 목소리를 함께 녹음하려면 ffmpeg가 필요해요.\n\n"
+                                "PowerShell에서 아래를 실행한 뒤 앱을 다시 켜 주세요.\n\nwinget install Gyan.FFmpeg")
+            return
+        if not self.mics:
+            self.load_mics()
+            return
+        choices = self.mics + [""]
+        self._set_setting("rec_mic", choices[(choices.index(self.rec_mic_name()) + 1) % len(choices)])
+        self._rec_labels()
+        self.status.set("녹음할 마이크: " + (self.rec_mic_name() or "빼기"))
+
+    def _stop_mic(self):
+        proc, self.mic_proc = self.mic_proc, None
+        if not proc:
+            return
+        try:
+            proc.communicate(b"q", timeout=8)          # 'q' 를 보내야 파일이 온전히 닫힌다
+        except Exception:
+            proc.kill()
+
+    def _finish_voice(self, video, voice):
+        self.rec_merging += 1
+        self.status.set("목소리를 영상에 합치는 중…")
+
+        def work():
+            try:
+                mix_voice(video, voice)
+                msg = None
+            except Exception:
+                msg = f"목소리를 합치지 못했어요. 영상과 {voice.name} 을 따로 저장해 뒀어요."
+
+            def done():
+                self.rec_merging -= 1
+                self._rec_saved(video, msg)
+            self.after(0, done)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _rec_saved(self, path, warn=None):
+        self.status.set(warn or f"✔ 녹화를 저장했어요: {path}")
+        self.toast("녹화 저장", f"동영상 폴더 → MirrorAndPick → {path.name}", accent=OK)
+        subprocess.Popen(f'explorer /select,"{path}"')
+
+    def toggle_record(self):
+        """녹화는 미러링 창을 '녹화하면서' 다시 여는 방식. 중지하면 파일을 마무리하고 보통 미러링으로 돌아온다."""
+        if self.rec_path:
+            self.rec_stopping = True
+            self.rec_btn.configure(text="⏳   저장하는 중…")
+            self._close_mirror()
+            return
+        if not find_scrcpy() or not find_serial():
+            self.mirror()                              # 안내는 미러링이 한다
+            return
+        folder = Path.home() / "Videos" / "MirrorAndPick"
+        folder.mkdir(parents=True, exist_ok=True)
+        self._close_mirror(wait=True)
+        path = folder / time.strftime("녹화_%Y%m%d_%H%M%S.mp4")
+        mic = self.rec_mic_name()
+        self.mic_proc = self.mic_file = None
+        if mic:
+            self.mic_file = path.with_name(path.stem + "_목소리.wav")
+            self.mic_proc = subprocess.Popen(
+                [find_ffmpeg(), "-hide_banner", "-loglevel", "quiet", "-f", "dshow", "-i", f"audio={mic}",
+                 "-ac", "1", "-ar", "48000", "-y", str(self.mic_file)], stdin=subprocess.PIPE, creationflags=NOWIN)
+        self.mirror(record=path)
+        self.rec_path, self.rec_start, self.rec_stopping = path, time.time(), False
+        self.status.set("● 녹화 중이에요. '녹화 중지'를 누르거나 폰 화면 창을 닫으면 저장돼요.")
+        if self.mic_proc:
+            self.after(1500, lambda: self.mic_proc and self.mic_proc.poll() is not None and
+                       self.status.set("⚠ 마이크 녹음이 안 돼요. '내 목소리'에서 다른 마이크를 골라 주세요. (화면은 녹화 중)"))
+        self._rec_tick()
+
+    def _close_mirror(self, wait=False):
+        """우리가 띄운 미러링 창을 '닫기'로 끈다 (강제 종료하면 녹화 파일이 깨진다)."""
+        proc = self.mirror_proc
+        if not proc or proc.poll() is not None:
+            return
+        u = ctypes.windll.user32
+        proto = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+
+        def each(hwnd, _):
+            pid = ctypes.c_ulong()
+            u.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
+            if pid.value == proc.pid and u.IsWindowVisible(ctypes.c_void_p(hwnd)):
+                u.PostMessageW(ctypes.c_void_p(hwnd), 0x10, 0, 0)          # WM_CLOSE
+            return 1
+        u.EnumWindows(proto(each), 0)
+        if wait:
+            try:
+                proc.wait(8)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+
+    def _rec_tick(self):
+        if not self.rec_path:
+            return
+        if self.mirror_proc.poll() is None:
+            if not self.rec_stopping:
+                m, sec = divmod(int(time.time() - self.rec_start), 60)
+                self.rec_btn.configure(text=f"⏹   녹화 중지  {m:02d}:{sec:02d}", fg="#f87171")
+            self.after(500, self._rec_tick)
+            return
+        path, self.rec_path = self.rec_path, None
+        self._stop_mic()
+        self.rec_btn.configure(text="⏺   화면 녹화", fg=TEXT)
+        voice = self.mic_file
+        if path.exists() and path.stat().st_size > 0:
+            if voice and voice.exists() and voice.stat().st_size > 1000:
+                self._finish_voice(path, voice)
+            else:
+                self._rec_saved(path, "⚠ 목소리는 녹음되지 않았어요. 영상만 저장했어요." if voice else None)
+        else:
+            self.status.set("녹화 파일이 만들어지지 않았어요. 폰 연결을 확인하고 다시 눌러 주세요.")
+        if self.rec_stopping:                          # 버튼으로 멈췄으면 미러링은 이어서
+            self.rec_stopping = False
+            self.mirror()
 
     def send_text(self, send=False):
         """입력칸의 글을 폰에 붙여 넣는다: 클립보드에 담고 → 미러링 창을 앞으로 → Ctrl+V → 다시 이 창으로.

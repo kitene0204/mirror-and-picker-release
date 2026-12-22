@@ -1,8 +1,8 @@
 {
-  "version": "1.18.0",
+  "version": "1.18.1",
   "url": "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/picker.py",
-  "sha256": "865bd7ba47b03b9f37baf002bd7f2f71966b311415a87ad52bfd86f729c47661",
-  "notes": "# 1.18.0\n- 설치판 자동 업데이트: 켤 때(그리고 트레이에 있는 동안 6시간마다) 새 버전이 있으면 알아서 설치하고 다시 켜요.",
-  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.18.0/MirrorAndPick-Setup-1.18.0.exe",
-  "installer_sha256": "62ae4bb31e00be07c80bf67b774e7ce7ec347db1c39bd9056561475f7e0ba1e0"
+  "sha256": "dc4e6b8024ba47a76c7ad6343c45d8e5dce12732ece9ebccd7195944f67cf40a",
+  "notes": "﻿# 1.18.1\n- 폴더를 잘라내거나 사진을 옮기고 지운 뒤에 폴더 칩의 이름·장수가 바로 갱신돼요.",
+  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.18.1/MirrorAndPick-Setup-1.18.1.exe",
+  "installer_sha256": "629160ea67910bde418ca66d504ac7fcda28e9574220204337698d66d1d67297"
 }

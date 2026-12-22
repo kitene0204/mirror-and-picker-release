@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-APP_VERSION = "1.18.0"
+APP_VERSION = "1.18.1"
 # 자동 업데이트: 공개 저장소의 latest.json 을 확인한다 (DragShift 와 같은 방식)
 UPDATE_URL = "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/latest.json"
 
@@ -1824,6 +1824,7 @@ class App(tk.Tk):
                 self.set_status(f"✔ {len(moved)}장을 {done_text}. 잘못했으면 '↶ 되돌리기'를 누르세요."
                                 + (f" (옮기지 못한 것 {fail}장)" if fail else ""))
             self.after(0, done)
+            self._load_albums(serial)
         threading.Thread(target=work, daemon=True).start()
 
     def delete_selected(self):
@@ -1997,6 +1998,11 @@ class App(tk.Tk):
         if albums == self.albums and self.album_chips:
             return
         self.albums = albums
+        shown = {n for n, _ in albums} | {d.rsplit("/", 1)[-1] for d in REMOTE_DIRS} | {"전체"}
+        if self.folder_var.get() not in shown:
+            gone = self.folder_var.get()
+            self.items = [i for i in self.items if i["folder"] != gone]
+            self.set_folder("전체")
         for b in self.album_chips:
             self.chips = {k: v for k, v in self.chips.items() if v is not b}
             b.destroy()

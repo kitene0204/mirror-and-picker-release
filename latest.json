@@ -1,8 +1,8 @@
 {
-  "version": "1.18.1",
+  "version": "1.19.0",
   "url": "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/picker.py",
-  "sha256": "dc4e6b8024ba47a76c7ad6343c45d8e5dce12732ece9ebccd7195944f67cf40a",
-  "notes": "﻿# 1.18.1\n- 폴더를 잘라내거나 사진을 옮기고 지운 뒤에 폴더 칩의 이름·장수가 바로 갱신돼요.",
-  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.18.1/MirrorAndPick-Setup-1.18.1.exe",
-  "installer_sha256": "629160ea67910bde418ca66d504ac7fcda28e9574220204337698d66d1d67297"
+  "sha256": "ac7630afd71c650031194841dc6d46ec721bedc114eb5daf30d4a27cd3cce097",
+  "notes": "﻿# 1.19.0\n- 사진 탭 '전체 선택' 왼쪽에 '새로 고침' 버튼이 생겼어요.\n- 사진 화면을 보는 동안 20초마다 확인해서, 폰에서 달라진 게 있으면 알아서 다시 읽어요.",
+  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.19.0/MirrorAndPick-Setup-1.19.0.exe",
+  "installer_sha256": "f0c5c2f5d523f4aacfebeaf58a76c68ff54353a8e789e22fc69b4655e4b4e837"
 }

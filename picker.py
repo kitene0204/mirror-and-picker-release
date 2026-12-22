@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-APP_VERSION = "1.18.1"
+APP_VERSION = "1.19.0"
 # 자동 업데이트: 공개 저장소의 latest.json 을 확인한다 (DragShift 와 같은 방식)
 UPDATE_URL = "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/latest.json"
 
@@ -1007,6 +1007,7 @@ class App(tk.Tk):
         self.after(60, self._dark_titlebar)
         self.after(200, self.sync)
         self.after(6000, self._watch_phone)
+        self.after(12000, self._auto_refresh)
         self.after(9000, self._start_auto)
         self.after(3000, lambda: self.update_check(manual=False))
         self._start_tray(in_tray)
@@ -1095,6 +1096,7 @@ class App(tk.Tk):
         FlatButton(head, "복사  Ctrl+C", self.copy_sel, kind="primary").pack(side="right", padx=8)
         FlatButton(head, "선택 해제", self.clear_sel).pack(side="right")
         FlatButton(head, "전체 선택", self.select_all).pack(side="right", padx=8)
+        FlatButton(head, "⟳ 새로 고침", lambda: self.refresh_photos(manual=True)).pack(side="right")
 
         bar = tk.Frame(main, bg=BG)
         bar.pack(fill="x", padx=24, pady=(4, 8))
@@ -1550,6 +1552,60 @@ class App(tk.Tk):
             self.set_status("사진을 클릭해서 고르고, Ctrl+C 로 복사하거나 끌어서 옮기세요.")
         finally:
             self.busy = False
+
+    # ---------- 새로 고침 (버튼 · 20초마다 자동) ----------
+    REFRESH_MS = 20000
+    photo_sig, refreshing = None, False
+
+    def _auto_refresh(self):
+        """사진 화면을 보고 있을 때만, 폰에서 달라진 게 있으면 다시 읽는다."""
+        if self.state() == "normal" or self.state() == "zoomed":
+            if self.cur_page == "photo":
+                self.refresh_photos(manual=False)
+        self.after(self.REFRESH_MS, self._auto_refresh)
+
+    def refresh_photos(self, manual):
+        if self.busy or self.album_busy or self.refreshing or self.dragging or self.press:
+            return
+        self.refreshing = True
+        folder = self.folder_var.get()
+        rdir = self.album_dirs.get(folder) if folder != "전체" else None
+        if manual:
+            self.status.set("폰에서 새로 읽는 중…")
+
+        def work():
+            try:
+                serial = find_serial()
+                if not serial:
+                    if manual:
+                        self.after(0, self.sync)          # '폰 없음' 안내는 sync 가 한다
+                    return
+                dirs = list(REMOTE_DIRS) + ([rdir] if rdir and rdir not in REMOTE_DIRS else [])
+                cmd = ('for d in /sdcard/DCIM/*/ /sdcard/Pictures/*/; do [ -d "$d" ] && echo "$d|$(ls "$d" | wc -l)"; done; '
+                       + "; ".join(f"stat -c '%n|%s' {self._q(d)}/* 2>/dev/null" for d in dirs))
+                r = adb("shell", cmd, serial=serial, timeout=60)
+                sig = (folder, r.stdout)
+                old, self.photo_sig = self.photo_sig, sig
+                changed = old is not None and old[0] == folder and old[1] != sig[1]
+                if not (manual or changed):
+                    return
+
+                def apply():
+                    self.sync()
+                    self._after_sync(folder if rdir and rdir not in REMOTE_DIRS else None)
+                self.after(0, apply)
+            finally:
+                self.refreshing = False
+        threading.Thread(target=work, daemon=True).start()
+
+    def _after_sync(self, album):
+        if self.busy:
+            self.after(300, lambda: self._after_sync(album))
+            return
+        self.selected &= {i["path"] for i in self.items}
+        self.update_sel_status()
+        if album and self.folder_var.get() == album:
+            self.open_album(album, keep=True)
 
     def wireless(self):
         """USB 로 연결된 폰을 Wi-Fi(무선) 연결로 전환한다 — 한 번 하면 케이블을 뽑아도 된다."""
@@ -2045,14 +2101,15 @@ class App(tk.Tk):
             x, row_h = x + w + 4, h
         self.album_box.configure(height=y + row_h + 8)
 
-    def open_album(self, name):
+    def open_album(self, name, keep=False):
         """그 폴더를 보여 준다. 사진은 누를 때 최신부터 가져온다 (같은 폴더를 한 번 더 누르면 더 가져온다)."""
-        again = self.folder_var.get() == name
+        again = not keep and self.folder_var.get() == name
         have = sum(1 for i in self.items if i["folder"] == name)
         limit = max(self.ALBUM_STEP, have + (self.ALBUM_STEP if again else 0))
-        self.selected.clear()
-        self.set_folder(name)
-        self.canvas.yview_moveto(0)
+        if not keep:                                       # 새로 고침이면 선택·스크롤을 그대로 둔다
+            self.selected.clear()
+            self.set_folder(name)
+            self.canvas.yview_moveto(0)
         self.album_loading = name
 
         def work():

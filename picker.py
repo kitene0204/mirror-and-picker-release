@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-APP_VERSION = "1.21.0"
+APP_VERSION = "1.24.0"
 # 자동 업데이트: 공개 저장소의 latest.json 을 확인한다 (DragShift 와 같은 방식)
 UPDATE_URL = "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/latest.json"
 
@@ -1216,8 +1216,7 @@ class App(tk.Tk):
         self.bind_all("<Control-c>", self.on_ctrl_c)
         self.bind_all("<Control-a>", self.on_ctrl_a)
         self.bind_all("<Escape>", lambda e: self.clear_sel())
-        self.bind_all("<Delete>", lambda e: self.cur_page == "photo" and self.focus_get() is not self.send_entry
-                      and self.selected and self.delete_selected())
+        self.bind_all("<Delete>", self.on_delete_key)
         self.size_scale.set(self.size)
 
     def _watch_phone(self):
@@ -1321,6 +1320,12 @@ class App(tk.Tk):
             self.sms_draw()
         elif w is self.sms_msgs or (w is not None and w.master is self.sms_msgs):      # 말풍선 위에서도 굴러가게
             self.sms_msgs.yview_scroll(step * 3, "units")
+
+    def on_delete_key(self, e):
+        if self.cur_page == "plan" and self.plan_sel:
+            self.plan_delete()
+        elif self.cur_page == "photo" and self.focus_get() is not self.send_entry and self.selected:
+            self.delete_selected()
 
     def on_ctrl_c(self, e):              # 입력칸에서 글을 복사할 땐 글 복사, 그 밖에서는 사진 복사
         if self.cur_page == "photo" and self.focus_get() is not self.send_entry:
@@ -1855,7 +1860,12 @@ class App(tk.Tk):
             os.startfile(self.visible[idx]["path"])
 
     def select_all(self):
-        self.selected |= {i["path"] for i in self.visible}
+        """모두 선택. 이미 모두 선택돼 있으면 한꺼번에 해제."""
+        shown = {i["path"] for i in self.visible}
+        if shown and shown <= self.selected:
+            self.selected -= shown
+        else:
+            self.selected |= shown
         self.render()
 
     def clear_sel(self):
@@ -1914,7 +1924,7 @@ class App(tk.Tk):
         except Exception:
             return {}
 
-    def _move_picked(self, dst_dir, done_text, picked=None):
+    def _move_picked(self, dst_dir, done_text, picked=None, on_done=None):
         picked = self._picked() if picked is None else picked
 
         def work():
@@ -1952,6 +1962,8 @@ class App(tk.Tk):
                 fail = len(picked) - len(moved)
                 self.set_status(f"✔ {len(moved)}장을 {done_text}. 잘못했으면 '↶ 되돌리기'를 누르세요."
                                 + (f" (옮기지 못한 것 {fail}장)" if fail else ""))
+                if on_done:
+                    on_done([src for _, src in moved])
             self.after(0, done)
             self._load_albums(serial)
         threading.Thread(target=work, daemon=True).start()
@@ -2005,38 +2017,113 @@ class App(tk.Tk):
 
     def _move_dialog(self, folders):
         from tkinter import simpledialog
-        d = tk.Toplevel(self)
-        d.title("폴더로 이동")
-        d.configure(bg=PANEL)
-        d.transient(self)
-        d.geometry(f"420x480+{self.winfo_rootx() + 340}+{self.winfo_rooty() + 120}")
-        tk.Label(d, text=f"사진 {len(self._picked())}장을 어느 폴더로 옮길까요?", bg=PANEL, fg=TEXT,
-                 font=(FONT, 11, "bold")).pack(anchor="w", padx=18, pady=(16, 8))
-        lb = tk.Listbox(d, bg=CARD, fg=TEXT, selectbackground=ACC, relief="flat", highlightthickness=0,
-                        font=(FONT, 10), activestyle="none")
-        for path, cnt in folders:
-            lb.insert("end", f"  {path.replace('/sdcard/', '')}   ({cnt})")
-        row = tk.Frame(d, bg=PANEL)
-        row.pack(side="bottom", fill="x", padx=18, pady=14)
-        lb.pack(fill="both", expand=True, padx=18)
 
         def go(path):
-            d.destroy()
             self._move_picked(path, f"{path.replace('/sdcard/', '')} 폴더로 옮겼어요")
 
-        def ok(_=None):
-            sel = lb.curselection()
-            if sel:
-                go(folders[sel[0]][0])
-
-        def new():
-            name = (simpledialog.askstring("새 폴더", "만들 폴더(앨범) 이름", parent=d) or "").strip()
+        def new(dialog):
+            name = (simpledialog.askstring("새 폴더", "만들 폴더(앨범) 이름", parent=dialog) or "").strip()
             if name and "/" not in name and not name.startswith("."):
+                dialog.destroy()
                 go(f"/sdcard/DCIM/{name}")
-        lb.bind("<Double-Button-1>", ok)
-        FlatButton(row, "여기로 이동", ok, kind="primary").pack(side="right")
+        sections = []
+        for top, title in (("DCIM", "카메라 쪽 앨범 (DCIM)"), ("Pictures", "그림 쪽 앨범 (Pictures)")):
+            sections.append((title, [(path, path.rsplit("/", 1)[-1], int(cnt or 0))
+                                     for path, cnt in folders if path.startswith(f"/sdcard/{top}/")]))
+        self.album_dialog("폴더로 이동", f"사진 {len(self._picked())}장을 어느 폴더로 옮길까요?", sections,
+                          "여기로 이동", go, on_new=new)
+
+    ALBUM_COLORS = ("#5b8cff", "#34d399", "#a78bfa", "#f472b6", "#22d3ee", "#84cc16", "#fb923c", "#e879f9")
+    ALBUM_MARKS = {"확인필요": ("?", "#f59e0b"), "삭제후보": ("✕", "#ef4444"), "민감": ("!", "#ef4444")}
+
+    def album_dialog(self, title, heading, sections, ok_text, on_pick, on_new=None):
+        """앨범 고르기 창. sections = [(구역 이름, [(값, 보일 이름, 장수 또는 None)])]"""
+        d = tk.Toplevel(self)
+        d.title(title)
+        d.configure(bg=PANEL)
+        d.transient(self)
+        d.geometry(f"440x600+{self.winfo_rootx() + 340}+{self.winfo_rooty() + 60}")
+        d.update_idletasks()
+        try:                                                        # 제목 줄도 어둡게
+            hwnd = ctypes.windll.user32.GetParent(d.winfo_id())
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), 20, ctypes.byref(ctypes.c_int(1)), 4)
+        except Exception:
+            pass
+        tk.Label(d, text=heading, bg=PANEL, fg=TEXT, font=(FONT, 12, "bold")).pack(anchor="w", padx=18, pady=(16, 8))
+        query = tk.StringVar()
+        box = tk.Frame(d, bg=CARD)
+        box.pack(fill="x", padx=18, pady=(0, 8))
+        tk.Label(box, text="🔍", bg=CARD, fg=SUB, font=(FONT, 10)).pack(side="left", padx=(10, 4))
+        entry = tk.Entry(box, textvariable=query, bg=CARD, fg=TEXT, insertbackground=TEXT, relief="flat", font=(FONT, 10))
+        entry.pack(side="left", fill="x", expand=True, ipady=6, padx=(0, 8))
+        row = tk.Frame(d, bg=PANEL)
+        row.pack(side="bottom", fill="x", padx=18, pady=14)
+        c = tk.Canvas(d, bg=PANEL, highlightthickness=0)
+        c.pack(fill="both", expand=True, padx=(18, 8))
+        sel, hover, cards = [None], [None], {}
+
+        def paint():
+            for key, rect in cards.items():
+                on, hov = key == sel[0], key == hover[0]
+                c.itemconfigure(rect, fill="#24345c" if on else HOVER if hov else CARD, outline=ACC if on else "")
+
+        def draw(*_):
+            c.delete("all")
+            cards.clear()
+            width, y, want = max(c.winfo_width() - 10, 200), 2, query.get().strip().lower()
+            for head, rows in sections:
+                rows = [r for r in rows if want in r[1].lower()]
+                if not rows:
+                    continue
+                label = c.create_text(4, y + 12, text=head, anchor="w", fill=SUB, font=(FONT, 9, "bold"))
+                c.create_line(c.bbox(label)[2] + 10, y + 12, width, y + 12, fill=LINE)
+                y += 28
+                for key, name, count in rows:
+                    tag = f"card{len(cards)}"
+                    cards[key] = round_rect(c, 2, y, width, y + 42, 12, fill=CARD, outline="", width=2, tags=tag)
+                    mark, color = self.ALBUM_MARKS.get(name, (name[:1].upper(), None))
+                    color = color or self.ALBUM_COLORS[sum(map(ord, name)) % len(self.ALBUM_COLORS)]
+                    c.create_oval(12, y + 8, 38, y + 34, fill=color, outline="", tags=tag)
+                    c.create_text(25, y + 21, text=mark, fill="#0f1115", font=(FONT, 10, "bold"), tags=tag)
+                    c.create_text(50, y + 21, text=name, anchor="w", fill=TEXT, font=(FONT, 10), tags=tag)
+                    if count is not None:
+                        num = c.create_text(width - 20, y + 21, text=str(count), anchor="e", fill=SUB, font=(FONT, 9), tags=tag)
+                        x1, y1, x2, y2 = c.bbox(num)
+                        pill = round_rect(c, x1 - 9, y1 - 3, x2 + 9, y2 + 3, 9, fill=BG, outline="", tags=tag)
+                        c.tag_lower(pill, num)
+                    c.tag_bind(tag, "<Enter>", lambda e, k=key: (hover.__setitem__(0, k), c.configure(cursor="hand2"), paint()))
+                    c.tag_bind(tag, "<Leave>", lambda e: (hover.__setitem__(0, None), c.configure(cursor=""), paint()))
+                    c.tag_bind(tag, "<Button-1>", lambda e, k=key: (sel.__setitem__(0, k), paint()))
+                    c.tag_bind(tag, "<Double-Button-1>", lambda e, k=key: (sel.__setitem__(0, k), ok()))
+                    y += 48
+                y += 6
+            if not cards:
+                c.create_text(width // 2, 40, text="그런 이름의 앨범이 없어요", fill=SUB, font=(FONT, 10))
+            c.configure(scrollregion=(0, 0, width, max(y, c.winfo_height())))
+            paint()
+
+        def ok(_=None):
+            if sel[0] is None or sel[0] not in cards:
+                return
+            key = sel[0]
+            d.destroy()
+            on_pick(key)
+
+        def wheel(e):
+            c.yview_scroll(-1 * (e.delta // 120) * 3, "units")
+            return "break"
+        c.configure(yscrollincrement=16)
+        d.bind("<MouseWheel>", wheel)
+        d.bind("<Return>", ok)
+        d.bind("<Escape>", lambda e: (d.destroy(), "break")[1])
+        c.bind("<Configure>", draw)
+        query.trace_add("write", lambda *a: (c.yview_moveto(0), draw()))
+        FlatButton(row, ok_text, ok, kind="primary").pack(side="right")
         FlatButton(row, "취소", d.destroy).pack(side="right", padx=8)
-        FlatButton(row, "➕ 새 폴더", new).pack(side="left")
+        if on_new:
+            FlatButton(row, "➕ 새 폴더", lambda: on_new(d)).pack(side="left")
+        entry.focus_set()
+        return d
 
     def trash_dialog(self):
         def work():
@@ -3698,7 +3785,8 @@ class App(tk.Tk):
         acts.pack(fill="x", padx=24, pady=(0, 8))
         FlatButton(acts, "✔ 적용 (폰 앨범으로 옮기기)", self.plan_apply, kind="primary").pack(side="left")
         FlatButton(acts, "↶ 적용 되돌리기", self.plan_undo, kind="chip").pack(side="left", padx=8)
-        FlatButton(acts, "분류에서 빼기", self.plan_drop, kind="chip").pack(side="right")
+        FlatButton(acts, "🗑 삭제", self.plan_delete, kind="chip").pack(side="right")
+        FlatButton(acts, "분류에서 빼기", self.plan_drop, kind="chip").pack(side="right", padx=(0, 8))
         FlatButton(acts, "다른 앨범으로…", self.plan_reassign, kind="chip").pack(side="right", padx=8)
         FlatButton(acts, "이 앨범 전체 선택", self.plan_select_all, kind="chip").pack(side="right")
         tk.Label(page, textvariable=self.status, bg=BG, fg=SUB, font=(FONT, 9), anchor="w").pack(
@@ -3913,8 +4001,30 @@ class App(tk.Tk):
         threading.Thread(target=work, daemon=True).start()
 
     def plan_select_all(self):
-        self.plan_sel = set(self._plan_files(self.plan_cur))
+        files = set(self._plan_files(self.plan_cur))
+        self.plan_sel = set() if files and files <= self.plan_sel else files     # 한 번 더 누르면 해제
         self.plan_draw()
+
+    def plan_delete(self):
+        """고른 사진을 폰에서 지운다 (앱 휴지통으로 — 되살릴 수 있다)."""
+        names = [f for f in self._plan_files(self.plan_cur) if f in self.plan_sel]
+        if not names:
+            self.status.set("먼저 지울 사진을 눌러 고르세요.")
+            return
+        if not messagebox.askyesno("폰에서 삭제", f"사진 {len(names)}장을 폰 갤러리에서 지울까요?\n\n"
+                                   "휴지통으로 옮겨 두는 것이라 사진 탭의 '되돌리기'나 '휴지통'에서 되살릴 수 있어요."):
+            return
+        local = CACHE / "photos" / self.PLAN_SRC.rsplit("/", 1)[-1]
+        picked = [(f"{self.PLAN_SRC}/{f}", {"name": f, "path": str(local / f), "folder": "Camera"}) for f in names]
+
+        def gone(sources):
+            done = {x.rsplit("/", 1)[-1] for x in sources}
+            for k in self.plan:
+                self.plan[k] = [f for f in self.plan[k] if f not in done]
+            self.plan_present -= done
+            self.plan_sel = set()
+            self._plan_fill_folders()
+        self._move_picked(self.PHONE_TRASH, "휴지통으로 옮겼어요", picked=picked, on_done=gone)
 
     def plan_drop(self):
         if not self.plan_sel:
@@ -3930,35 +4040,19 @@ class App(tk.Tk):
         if not self.plan_sel:
             self.status.set("먼저 옮길 사진을 눌러 고르세요.")
             return
-        names = list(self.plan)
-        names += [a for a in self.plan_albums if a not in names and a != "Camera" and not a.startswith(".")]
-        d = tk.Toplevel(self)
-        d.title("다른 앨범으로")
-        d.configure(bg=PANEL)
-        d.transient(self)
-        d.geometry(f"360x440+{self.winfo_rootx() + 380}+{self.winfo_rooty() + 130}")
-        lb = tk.Listbox(d, bg=CARD, fg=TEXT, selectbackground=ACC, relief="flat", highlightthickness=0,
-                        font=(FONT, 10), activestyle="none")
-        for n in names:
-            lb.insert("end", "  " + n)
+        planned = [n for n in self.plan if n != self.plan_cur]
+        others = [a for a in self.plan_albums if a not in self.plan and a != "Camera" and not a.startswith(".")]
 
-        def ok(_=None):
-            if not lb.curselection():
-                return
-            to = names[lb.curselection()[0]]
+        def move(to):
             picked = [f for f in self.plan[self.plan_cur] if f in self.plan_sel]
             self.plan[self.plan_cur] = [f for f in self.plan[self.plan_cur] if f not in self.plan_sel]
             self.plan.setdefault(to, []).extend(picked)
             self.plan_sel = set()
-            d.destroy()
             self._plan_fill_folders()
             self.status.set(f"{len(picked)}장을 '{to}' 로 바꿨어요. 아직 폰은 그대로예요.")
-        row = tk.Frame(d, bg=PANEL)
-        row.pack(side="bottom", fill="x", padx=16, pady=12)
-        lb.pack(fill="both", expand=True, padx=16, pady=(16, 0))
-        lb.bind("<Double-Button-1>", ok)
-        FlatButton(row, "이 앨범으로", ok, kind="primary").pack(side="right")
-        FlatButton(row, "취소", d.destroy).pack(side="right", padx=8)
+        self.album_dialog("다른 앨범으로", f"사진 {len(self.plan_sel)}장을 어느 앨범에 넣을까요?",
+                          [("이번 분류의 앨범", [(n, n, len(self._plan_files(n))) for n in planned]),
+                           ("폰에 있는 다른 앨범", [(n, n, None) for n in others])], "이 앨범으로", move)
 
     def _plan_log(self):
         return self.plan_path.with_name("app-moved.json")
@@ -4660,13 +4754,9 @@ class App(tk.Tk):
         threading.Thread(target=work, daemon=True).start()
 
     def rec_mic_name(self):
-        """고른 마이크 이름 (안 골랐으면 웹캠 마이크 → 첫 마이크). 끔이면 빈 글자."""
+        """고른 마이크 이름. 기본은 '끔'(빈 글자) — 버튼을 눌러 켠 경우에만 녹음한다."""
         want = self.settings.get("rec_mic")
-        if want == "" or not self.mics:
-            return ""
-        if want in self.mics:
-            return want
-        return next((m for m in self.mics if "Webcam" in m), self.mics[0])
+        return want if self.mics and want in self.mics else ""
 
     def _rec_labels(self):
         on = self.settings.get("rec_phone", True)
@@ -4700,7 +4790,7 @@ class App(tk.Tk):
         if not self.mics:
             self.load_mics()
             return
-        choices = self.mics + [""]
+        choices = sorted(self.mics, key=lambda m: "Webcam" not in m) + [""]      # 끔 → 웹캠 → 나머지 → 끔
         self._set_setting("rec_mic", choices[(choices.index(self.rec_mic_name()) + 1) % len(choices)])
         self._rec_labels()
         self.status.set("녹음할 마이크: " + (self.rec_mic_name() or "빼기"))
@@ -4764,6 +4854,7 @@ class App(tk.Tk):
             self.after(1500, lambda: self.mic_proc and self.mic_proc.poll() is not None and
                        self.status.set("⚠ 마이크 녹음이 안 돼요. '내 목소리'에서 다른 마이크를 골라 주세요. (화면은 녹화 중)"))
         self._rec_tick()
+        self._rec_frame_tick()
 
     def _close_mirror(self, wait=False):
         """우리가 띄운 미러링 창을 '닫기'로 끈다 (강제 종료하면 녹화 파일이 깨진다)."""
@@ -4785,6 +4876,75 @@ class App(tk.Tk):
                 proc.wait(8)
             except subprocess.TimeoutExpired:
                 proc.terminate()
+
+    rec_frame, rec_frame_geo, REC_KEY = None, None, "#010203"
+
+    def _mirror_hwnd(self):
+        proc, u, found = self.mirror_proc, ctypes.windll.user32, []
+        if not proc or proc.poll() is not None:
+            return None
+        proto = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+
+        def each(hwnd, _):
+            pid = ctypes.c_ulong()
+            u.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
+            if pid.value == proc.pid and u.IsWindowVisible(ctypes.c_void_p(hwnd)):
+                found.append(hwnd)
+                return 0
+            return 1
+        u.EnumWindows(proto(each), 0)
+        return found[0] if found else None
+
+    def _rec_frame_tick(self):
+        """녹화하는 동안 '폰 화면' 창을 따라다니는 빨간 테두리. 클릭은 통과하고 녹화 파일에는 안 담긴다."""
+        if not self.rec_path:
+            if self.rec_frame:
+                self.rec_frame.destroy()
+                self.rec_frame = self.rec_frame_geo = None
+            return
+        from ctypes import wintypes
+        u = ctypes.WinDLL("user32")
+        u.GetParent.restype = wintypes.HWND
+        u.GetParent.argtypes = u.IsIconic.argtypes = [wintypes.HWND]
+        u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        u.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+        if not self.rec_frame:
+            w = self.rec_frame = tk.Toplevel(self)
+            w.withdraw()
+            w.overrideredirect(True)
+            w.configure(bg=self.REC_KEY)
+            w.attributes("-transparentcolor", self.REC_KEY)
+            w.attributes("-topmost", True)                     # 녹화 중 표시는 항상 보이게
+            w.canvas = tk.Canvas(w, bg=self.REC_KEY, highlightthickness=0)
+            w.canvas.pack(fill="both", expand=True)
+            w.update_idletasks()
+            w.hwnd = u.GetParent(w.winfo_id()) or w.winfo_id()
+            # 클릭 통과 | 작업 표시줄에 안 보임 | 포커스를 뺏지 않음
+            u.SetWindowLongW(w.hwnd, -20, u.GetWindowLongW(w.hwnd, -20) | 0x80000 | 0x20 | 0x80 | 0x08000000)
+        w, hwnd = self.rec_frame, self._mirror_hwnd()
+        if not hwnd or u.IsIconic(hwnd):
+            w.withdraw()
+            self.rec_frame_geo = None
+        else:
+            r, b = wintypes.RECT(), 6
+            u.GetWindowRect(hwnd, ctypes.byref(r))              # 좌우·아래의 안 보이는 여백 7px 을 뺀다
+            x, y = r.left + 7 - b, r.top - b
+            width, height = r.right - r.left - 14 + 2 * b, r.bottom - r.top - 7 + 2 * b
+            m, sec = divmod(int(time.time() - self.rec_start), 60)
+            c = w.canvas
+            c.delete("all")
+            c.create_rectangle(b // 2, b // 2, width - b // 2, height - b // 2, outline="#ef4444", width=b)
+            cx = width // 2
+            c.create_rectangle(cx - 58, 0, cx + 58, 28, fill="#ef4444", outline="")
+            dot = "●" if int(time.time() * 2) % 2 == 0 else "○"
+            c.create_text(cx, 14, text=f"{dot} REC {m:02d}:{sec:02d}", fill="#ffffff", font=(FONT, 10, "bold"))
+            if (x, y, width, height) != self.rec_frame_geo:
+                self.rec_frame_geo = (x, y, width, height)
+                w.geometry(f"{width}x{height}+{x}+{y}")
+            if w.state() == "withdrawn":
+                w.deiconify()
+        self.after(80, self._rec_frame_tick)
 
     def _rec_tick(self):
         if not self.rec_path:

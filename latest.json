@@ -1,8 +1,8 @@
 {
-  "version": "1.24.0",
+  "version": "1.25.0",
   "url": "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/picker.py",
-  "sha256": "c82ca13474f48343a4c05f77519069c4cef758e7766def2a70cbe6e415845f94",
-  "notes": "﻿# 1.24.0\n- 녹화 중에는 폰 화면 창에 빨간 REC 테두리가 떠요. 내 목소리는 기본 끔이에요.\n- 앨범 고르는 창이 카드 모양으로 바뀌고 검색이 생겼어요.\n- 전체 선택을 한 번 더 누르면 해제돼요.\n- 정리 탭에 삭제 버튼(휴지통, 되살리기 가능).",
-  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.24.0/MirrorAndPick-Setup-1.24.0.exe",
-  "installer_sha256": "5dadc6dbb96dd0a4d13f409adc115d78533e7788f78e23899bebf95c0e07e553"
+  "sha256": "f2b137453d7699b1805ad127e8455ca6998aa91680f094fbaf42ab095fa8b15c",
+  "notes": "# 1.25.0\n- 폴더 삭제: 폴더를 누르고 \"폴더 삭제\" 버튼, 또는 폴더 이름 오른쪽 클릭. 안의 파일(하위 폴더 포함)은 휴지통으로 가서 되살릴 수 있어요.",
+  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.25.0/MirrorAndPick-Setup-1.25.0.exe",
+  "installer_sha256": "38f73d0b90d3008708025a34d02e085cd1873bef612db321c951d880d4cbd8c5"
 }

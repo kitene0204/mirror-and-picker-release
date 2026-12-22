@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-APP_VERSION = "1.24.0"
+APP_VERSION = "1.25.0"
 # 자동 업데이트: 공개 저장소의 latest.json 을 확인한다 (DragShift 와 같은 방식)
 UPDATE_URL = "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/latest.json"
 
@@ -1159,6 +1159,7 @@ class App(tk.Tk):
         FlatButton(acts, "📁 폴더로 이동", self.move_selected, kind="chip").pack(side="left", padx=6)
         FlatButton(acts, "↶ 되돌리기", self.undo_last, kind="chip").pack(side="left")
         FlatButton(acts, "휴지통", self.trash_dialog, kind="chip").pack(side="left", padx=6)
+        FlatButton(acts, "📁 폴더 삭제", self.delete_current_folder, kind="chip").pack(side="left")
         self.chips = {}
         for name in ["전체"] + [d.rsplit("/", 1)[-1] for d in REMOTE_DIRS]:
             b = FlatButton(bar, name, lambda n=name: self.set_folder(n), kind="chip", padx=14, pady=5)
@@ -2329,7 +2330,56 @@ class App(tk.Tk):
         m = tk.Menu(self, tearoff=0)
         m.add_command(label=f"'{name}' 폴더를 PC로 복사…", command=lambda: self._album_to(name, cut=False))
         m.add_command(label=f"'{name}' 폴더를 PC로 잘라내기…", command=lambda: self._album_to(name, cut=True))
+        m.add_separator()
+        m.add_command(label=f"'{name}' 폴더 삭제…", command=lambda: self.delete_folder(name))
         m.tk_popup(e.x_root, e.y_root)
+
+    def delete_current_folder(self):
+        name = self.folder_var.get()
+        if name not in self.album_dirs or self.album_dirs[name] in REMOTE_DIRS:
+            self.status.set("지울 폴더를 먼저 눌러 주세요. (전체·Camera·Screenshots 는 지울 수 없어요)")
+            return
+        self.delete_folder(name)
+
+    def delete_folder(self, name):
+        """폴더 속 파일을 (하위 폴더까지) 앱 휴지통으로 보내고 빈 폴더를 지운다."""
+        rdir = self.album_dirs.get(name)
+        if not rdir or rdir in REMOTE_DIRS or self.album_busy:
+            return
+        self.album_loading = None                        # 이 폴더를 받는 중이었으면 멈춘다
+        self.status.set(f"'{name}' 폴더 안을 확인하는 중…")
+
+        def work():
+            serial = find_serial()
+            if not serial:
+                self.set_status("폰을 못 찾았어요. USB 연결을 확인해 주세요.")
+                return
+            r = adb("shell", f"find {self._q(rdir)} -type f 2>/dev/null", serial=serial, timeout=120)
+            files = [x for x in r.stdout.decode("utf-8", "replace").splitlines() if x.startswith(rdir + "/")]
+            self.after(0, lambda: ask(serial, files))
+
+        def ask(serial, files):
+            if not messagebox.askyesno("폴더 삭제", f"'{name}' 폴더를 지울까요?\n\n안에 있는 파일 {len(files)}개도 함께 지워져요.\n"
+                                       "파일은 휴지통으로 가서 '되돌리기'나 '휴지통'에서 되살릴 수 있어요.", icon="warning"):
+                self.status.set("폴더를 그대로 뒀어요.")
+                return
+            local = CACHE / "photos" / name
+            picked = [(f, {"name": f.rsplit("/", 1)[-1], "path": str(local / f.rsplit("/", 1)[-1]), "folder": name})
+                      for f in files]
+
+            def cleanup(_=None):
+                def rm():
+                    adb("shell", f"find {self._q(rdir)} -depth -type d -empty -delete", serial=serial, timeout=60)
+                    left = adb("shell", f"[ -e {self._q(rdir)} ] && echo LEFT", serial=serial).stdout
+                    self.set_status(f"'{name}' 폴더에 못 옮긴 파일이 있어 폴더는 남겨 뒀어요." if b"LEFT" in left else
+                                    f"✔ '{name}' 폴더를 지웠어요. 파일 {len(files)}개는 휴지통에 있어요.")
+                    self._load_albums(serial)
+                threading.Thread(target=rm, daemon=True).start()
+            if picked:
+                self._move_picked(self.PHONE_TRASH, "휴지통으로 옮겼어요", picked=picked, on_done=cleanup)
+            else:
+                cleanup()
+        threading.Thread(target=work, daemon=True).start()
 
     def _album_to(self, name, cut):
         dest = filedialog.askdirectory(title="PC의 어느 폴더에 넣을까요?", initialdir=str(Path.home() / "Desktop"))

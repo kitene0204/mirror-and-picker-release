@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-APP_VERSION = "1.25.0"
+APP_VERSION = "1.26.0"
 # 자동 업데이트: 공개 저장소의 latest.json 을 확인한다 (DragShift 와 같은 방식)
 UPDATE_URL = "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/latest.json"
 
@@ -780,6 +780,69 @@ def round_rect(c, x1, y1, x2, y2, r, **kw):
     return c.create_polygon(pts, smooth=True, **kw)
 
 
+class SizeSlider(tk.Canvas):
+    """사진 크기 조절: 작은 네모 ─ 막대·둥근 손잡이 ─ 큰 네모."""
+    W, H, X0, X1 = 190, 28, 26, 160
+
+    def __init__(self, master, lo, hi, command):
+        super().__init__(master, width=self.W, height=self.H, bg=BG, highlightthickness=0, cursor="hand2")
+        self.lo, self.hi, self.command, self.value, self.hot = lo, hi, command, None, False
+        for ev in ("<Button-1>", "<B1-Motion>"):
+            self.bind(ev, self._drag)
+        self.bind("<Enter>", lambda e: self._hover(True))
+        self.bind("<Leave>", lambda e: self._hover(False))
+        self.bind("<MouseWheel>", lambda e: (self.set(self.value + (10 if e.delta > 0 else -10)), "break")[1])
+
+    def _hover(self, on):
+        self.hot = on
+        self._draw()
+
+    def _drag(self, e):
+        f = min(1.0, max(0.0, (e.x - self.X0) / (self.X1 - self.X0)))
+        self.set(self.lo + f * (self.hi - self.lo))
+
+    def set(self, v):
+        v = int(min(self.hi, max(self.lo, 5 * round(v / 5))))
+        if v != self.value:
+            self.value = v
+            self._draw()
+            self.command(v)
+
+    def _draw(self):
+        self.delete("all")
+        mid, x = self.H // 2, self.X0 + (self.value - self.lo) / (self.hi - self.lo) * (self.X1 - self.X0)
+        for dx in (0, 6):                                          # 작은 사진 여러 장
+            for dy in (0, 6):
+                self.create_rectangle(5 + dx, mid - 5 + dy, 9 + dx, mid - 1 + dy, fill=SUB, outline="")
+        round_rect(self, self.W - 19, mid - 7, self.W - 5, mid + 7, 4, fill=SUB, outline="")   # 큰 사진 한 장
+        self.create_line(self.X0, mid, self.X1, mid, fill=LINE, width=6, capstyle="round")
+        self.create_line(self.X0, mid, x, mid, fill=ACC, width=6, capstyle="round")
+        r = 9 if self.hot else 8
+        if self.hot:
+            self.create_oval(x - r - 3, mid - r - 3, x + r + 3, mid + r + 3, fill="#24345c", outline="")
+        self.create_oval(x - r, mid - r, x + r, mid + r, fill="#ffffff", outline=ACC, width=3)
+
+
+class PhoneButton(tk.Canvas):
+    """폰 모양 버튼 — 누르면 화면 미러링."""
+    def __init__(self, master, command):
+        super().__init__(master, width=50, height=78, bg=CARD, highlightthickness=0, cursor="hand2")
+        self.command = command
+        self.bind("<Enter>", lambda e: self._draw(True))
+        self.bind("<Leave>", lambda e: self._draw(False))
+        self.bind("<ButtonRelease-1>", lambda e: self.command())
+        self._draw(False)
+
+    def _draw(self, hot):
+        self.delete("all")
+        edge = "#ffffff" if hot else "#7f8aa3"
+        round_rect(self, 9, 2, 41, 60, 9, fill=edge, outline="")                     # 몸체
+        round_rect(self, 11, 4, 39, 58, 7, fill=ACC if hot else "#24345c", outline="")   # 화면
+        self.create_line(21, 8, 29, 8, fill=edge, width=3, capstyle="round")         # 스피커
+        self.create_polygon(21, 23, 21, 39, 33, 31, fill="#ffffff" if hot else ACC, outline="")
+        self.create_text(25, 70, text="미러링", fill=TEXT if hot else SUB, font=(FONT, 8))
+
+
 # ---------- 트레이 아이콘 · 중복 실행 방지 · 부팅 때 자동 실행 ----------
 TRAY_CLASS = "MirrorAndPickTray"
 TRAY_CALLBACK, TRAY_SHOW = 0x8001, 0x8002          # WM_APP+1, WM_APP+2
@@ -1087,16 +1150,17 @@ class App(tk.Tk):
         card = tk.Frame(side, bg=CARD)
         card.pack(fill="x", padx=16, pady=(22, 18))
         self.dev_name = tk.Label(card, text="폰을 찾는 중…", bg=CARD, fg=TEXT, font=(FONT, 11, "bold"), anchor="w")
-        self.dev_name.pack(fill="x", padx=14, pady=(12, 0))
+        self.dev_name.pack(fill="x", padx=(14, 62), pady=(12, 0))
         self.dev_state = tk.Label(card, text="● 확인 중", bg=CARD, fg=WARN, font=(FONT, 9), anchor="w")
-        self.dev_state.pack(fill="x", padx=14, pady=(2, 4))
+        self.dev_state.pack(fill="x", padx=(14, 62), pady=(2, 16))
         self.dev_hint = tk.Label(card, text="", bg=CARD, fg=SUB, font=(FONT, 8), anchor="w")
-        self.dev_hint.pack(fill="x", padx=14, pady=(0, 10))
+        self.dev_hint.pack(fill="x", padx=(14, 62), pady=(0, 14))
         for w in (card, self.dev_name, self.dev_state, self.dev_hint):
             w.configure(cursor="hand2")
             w.bind("<Button-1>", lambda e: self.switch_device())
         FlatButton(card, "🔄  다시 연결", self.reconnect, kind="primary", padx=10, pady=6).pack(
             fill="x", padx=14, pady=(0, 12))
+        PhoneButton(card, self.mirror).place(relx=1.0, x=-8, y=6, anchor="ne")
 
         for text, cmd in (("📷   사진", lambda: (self.show_page("photo"), self.sync())),
                           ("💬   문자", lambda: self.show_page("sms")),
@@ -1112,13 +1176,6 @@ class App(tk.Tk):
             if cmd == self.mirror:                     # 미러링 바로 아래에 녹화 버튼과 소리 고르기
                 self.rec_btn = FlatButton(side, "⏺   화면 녹화", self.toggle_record, kind="nav", anchor="w", padx=22, pady=5)
                 self.rec_btn.pack(fill="x")
-                row = tk.Frame(side, bg=PANEL)
-                row.pack(fill="x", padx=(34, 4))
-                self.rec_phone_btn = FlatButton(row, "", self.cycle_rec_phone, kind="nav", padx=8, pady=2)
-                self.rec_mic_btn = FlatButton(row, "", self.cycle_rec_mic, kind="nav", padx=8, pady=2)
-                for o in (self.rec_phone_btn, self.rec_mic_btn):
-                    o.configure(font=(FONT, 9), fg=SUB)
-                    o.pack(side="left")
 
         self.hk_lbl = tk.Label(side, text="", bg=PANEL, fg=OK, font=(FONT, 10, "bold"))
         self.hk_lbl.pack(side="bottom", anchor="w", padx=22)
@@ -1166,11 +1223,8 @@ class App(tk.Tk):
             b.pack(side="left", padx=(0, 6))
             self.chips[name] = b
         self.sel_pill = tk.Label(bar, text="", bg=ACC, fg="#fff", font=(FONT, 9, "bold"), padx=10, pady=3)
-        self.size_scale = tk.Scale(bar, from_=100, to=240, orient="horizontal", showvalue=0, length=120,
-                                   sliderlength=14, bg=BG, troughcolor=CARD, highlightthickness=0, bd=0,
-                                   activebackground=ACC, fg=SUB, command=self.on_size)
+        self.size_scale = SizeSlider(bar, 100, 240, self.on_size)
         self.size_scale.pack(side="right")
-        tk.Label(bar, text="크기", bg=BG, fg=SUB, font=(FONT, 9)).pack(side="right", padx=(0, 6))
         self.set_folder("전체", render=False)
         self.albums, self.album_more, self.album_loading = [], {}, None
         self.album_dirs = {d.rsplit("/", 1)[-1]: d for d in REMOTE_DIRS}
@@ -4800,7 +4854,7 @@ class App(tk.Tk):
     def load_mics(self):
         def work():
             found = list_mics()
-            self.after(0, lambda: (setattr(self, "mics", found), self._rec_labels()))
+            self.after(0, lambda: setattr(self, "mics", found))
         threading.Thread(target=work, daemon=True).start()
 
     def rec_mic_name(self):
@@ -4808,42 +4862,72 @@ class App(tk.Tk):
         want = self.settings.get("rec_mic")
         return want if self.mics and want in self.mics else ""
 
-    def _rec_labels(self):
-        on = self.settings.get("rec_phone", True)
-        self.rec_phone_btn.configure(text="🔊 폰소리 " + ("켬" if on else "끔"))
-        name = self.rec_mic_name()
-        inside = re.sub(r"^[^(]*\((.*)\)$", r"\1", name)
+    def record_dialog(self):
+        """녹화를 시작하기 전에 담을 소리를 고른다."""
         if self.mics is None:
-            text = "…"
-        elif not self.mics:
-            text = "없음" if find_ffmpeg() else "설치 필요"
-        else:
-            text = ("웹캠" if "Webcam" in name else inside[:7]) if name else "끔"
-        self.rec_mic_btn.configure(text="🎙 내 목소리 " + text)
+            self.mics = list_mics()
+        d = tk.Toplevel(self)
+        d.title("화면 녹화")
+        d.configure(bg=PANEL)
+        d.transient(self)
+        d.resizable(False, False)
+        d.geometry(f"+{self.winfo_rootx() + 240}+{self.winfo_rooty() + 180}")
+        try:
+            hwnd = (d.update_idletasks(), ctypes.windll.user32.GetParent(d.winfo_id()))[1]
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), 20, ctypes.byref(ctypes.c_int(1)), 4)
+        except Exception:
+            pass
+        phone = [self.settings.get("rec_phone", True)]
+        mic = [self.rec_mic_name()]
+        tk.Label(d, text="녹화에 담을 소리", bg=PANEL, fg=TEXT, font=(FONT, 12, "bold")).pack(anchor="w", padx=20, pady=(16, 8))
+        c = tk.Canvas(d, width=360, highlightthickness=0, bg=PANEL, cursor="hand2")
+        c.pack(padx=20)
+        choices = [""] + sorted(self.mics, key=lambda m: "Webcam" not in m)
 
-    def cycle_rec_phone(self):
-        if self.rec_path:
-            self.status.set("녹화 중에는 바꿀 수 없어요. 다음 녹화부터 적용돼요.")
-            return
-        self._set_setting("rec_phone", not self.settings.get("rec_phone", True))
-        self._rec_labels()
+        def draw():
+            c.delete("all")
+            round_rect(c, 2, 2, 358, 50, 12, fill=CARD, outline="", tags="phone")
+            c.create_text(18, 26, text="🔊  폰에서 나는 소리", anchor="w", fill=TEXT, font=(FONT, 10), tags="phone")
+            on = phone[0]                                                      # 스위치
+            c.create_line(312, 26, 336, 26, fill=ACC if on else LINE, width=22, capstyle="round", tags="phone")
+            kx = 336 if on else 312
+            c.create_oval(kx - 8, 18, kx + 8, 34, fill="#ffffff", outline="", tags="phone")
+            c.create_text(4, 72, text="🎙  내 목소리", anchor="w", fill=SUB, font=(FONT, 9, "bold"))
+            y = 86
+            for i, m in enumerate(choices):
+                sel, tag = m == mic[0], f"mic{i}"
+                short = re.sub(r"^[^(]*\((.*)\)$", r"\1", m)
+                round_rect(c, 2, y, 358, y + 38, 11, fill="#24345c" if sel else CARD, outline=ACC if sel else "", width=2, tags=tag)
+                c.create_oval(16, y + 12, 30, y + 26, outline=ACC if sel else SUB, width=2, tags=tag)
+                if sel:
+                    c.create_oval(20, y + 16, 26, y + 22, fill=ACC, outline="", tags=tag)
+                c.create_text(40, y + 19, text=short[:30] if m else "넣지 않음", anchor="w", fill=TEXT, font=(FONT, 10), tags=tag)
+                c.tag_bind(tag, "<Button-1>", lambda e, m=m: (mic.__setitem__(0, m), draw()))
+                y += 44
+            if not self.mics:
+                note = "마이크가 없어요" if find_ffmpeg() else "목소리를 넣으려면 ffmpeg 설치: winget install Gyan.FFmpeg"
+                c.create_text(4, y + 8, text=note, anchor="w", fill=SUB, font=(FONT, 8))
+                y += 22
+            c.configure(height=y)
+        c.tag_bind("phone", "<Button-1>", lambda e: (phone.__setitem__(0, not phone[0]), draw()))
+        draw()
 
-    def cycle_rec_mic(self):
-        """누를 때마다: 마이크1 → 마이크2 → … → 빼기"""
-        if self.rec_path:
-            self.status.set("녹화 중에는 바꿀 수 없어요. 다음 녹화부터 적용돼요.")
-            return
-        if not find_ffmpeg():
-            messagebox.showinfo("ffmpeg가 필요해요", "내 목소리를 함께 녹음하려면 ffmpeg가 필요해요.\n\n"
-                                "PowerShell에서 아래를 실행한 뒤 앱을 다시 켜 주세요.\n\nwinget install Gyan.FFmpeg")
-            return
-        if not self.mics:
-            self.load_mics()
-            return
-        choices = sorted(self.mics, key=lambda m: "Webcam" not in m) + [""]      # 끔 → 웹캠 → 나머지 → 끔
-        self._set_setting("rec_mic", choices[(choices.index(self.rec_mic_name()) + 1) % len(choices)])
-        self._rec_labels()
-        self.status.set("녹음할 마이크: " + (self.rec_mic_name() or "빼기"))
+        def start(_=None):
+            self._set_setting("rec_phone", phone[0])
+            self._set_setting("rec_mic", mic[0])
+            d.destroy()
+            self._start_record()
+        row = tk.Frame(d, bg=PANEL)
+        row.pack(fill="x", padx=20, pady=16)
+        go = FlatButton(row, "●  녹화 시작", start, kind="primary", padx=18)
+        go.set_base("#ef4444", "#ffffff")
+        go.hover = "#dc2626"
+        go.pack(side="right")
+        FlatButton(row, "취소", d.destroy).pack(side="right", padx=8)
+        d.bind("<Return>", start)
+        d.bind("<Escape>", lambda e: (d.destroy(), "break")[1])
+        d.focus_set()
+        return d
 
     def _stop_mic(self):
         proc, self.mic_proc = self.mic_proc, None
@@ -4885,6 +4969,11 @@ class App(tk.Tk):
             return
         if not find_scrcpy() or not find_serial():
             self.mirror()                              # 안내는 미러링이 한다
+            return
+        self.record_dialog()
+
+    def _start_record(self):
+        if self.rec_path:
             return
         folder = Path.home() / "Videos" / "MirrorAndPick"
         folder.mkdir(parents=True, exist_ok=True)

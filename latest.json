@@ -1,8 +1,8 @@
 {
-  "version": "1.25.0",
+  "version": "1.26.0",
   "url": "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/picker.py",
-  "sha256": "f2b137453d7699b1805ad127e8455ca6998aa91680f094fbaf42ab095fa8b15c",
-  "notes": "# 1.25.0\n- 폴더 삭제: 폴더를 누르고 \"폴더 삭제\" 버튼, 또는 폴더 이름 오른쪽 클릭. 안의 파일(하위 폴더 포함)은 휴지통으로 가서 되살릴 수 있어요.",
-  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.25.0/MirrorAndPick-Setup-1.25.0.exe",
-  "installer_sha256": "38f73d0b90d3008708025a34d02e085cd1873bef612db321c951d880d4cbd8c5"
+  "sha256": "0e7ad5afc16c885f508281839b68acc3079614faa9524b39dda9f947a73910b1",
+  "notes": "# 1.26.0\n- 폰 이름 옆 폰 모양을 누르면 화면 미러링.\n- 녹화 소리는 \"화면 녹화\"를 누르면 창에서 골라요.\n- 사진 크기 조절 막대를 새로 꾸몄어요.",
+  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.26.0/MirrorAndPick-Setup-1.26.0.exe",
+  "installer_sha256": "01fceefa1d84fe11b4a7122397121aa272cc87424f43de7c92c2b371af814f45"
 }

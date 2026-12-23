@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-APP_VERSION = "1.27.0"
+APP_VERSION = "1.28.0"
 # 자동 업데이트: 공개 저장소의 latest.json 을 확인한다 (DragShift 와 같은 방식)
 UPDATE_URL = "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/latest.json"
 
@@ -1288,6 +1288,7 @@ class App(tk.Tk):
                 else:
                     self.wifi_armed = None
                     now = self._try_wifi()
+                self.after(0, lambda n=now: self._on_usb(n))
             except Exception:
                 now = None
             finally:
@@ -1304,6 +1305,16 @@ class App(tk.Tk):
                 self.after(0, reload_all)
         threading.Thread(target=check, daemon=True).start()
         self.after(5000, self._watch_phone)
+
+    usb_here = None                                      # None = 아직 모름 (앱을 켤 때 꽂혀 있던 것은 '새로 꽂음'이 아니다)
+
+    def _on_usb(self, serial):
+        """USB 케이블을 새로 꽂으면 미러링 창을 띄운다 (자동화 화면에서 끌 수 있다)."""
+        here = bool(serial) and ":" not in serial
+        plugged = here and self.usb_here is False
+        self.usb_here = here
+        if plugged and self.settings.get("auto_mirror", True):
+            self.mirror()                                # 이미 떠 있으면 아무것도 안 한다
 
     watch_lock = threading.Lock()
     wifi_armed, wifi_tried = None, 0.0
@@ -3496,6 +3507,14 @@ class App(tk.Tk):
                        activebackground=CARD, activeforeground=TEXT, font=(FONT, 10), anchor="w",
                        highlightthickness=0, bd=0).pack(fill="x", padx=16, pady=(2, 10))
 
+        um_v = tk.BooleanVar(value=self.settings.get("auto_mirror", True))
+
+        def um_changed():
+            self._set_setting("auto_mirror", um_v.get())
+        tk.Checkbutton(c0, text="USB 케이블을 꽂으면 미러링 창을 자동으로 띄우기", variable=um_v, command=um_changed,
+                       bg=CARD, fg=TEXT, selectcolor=PANEL, activebackground=CARD, activeforeground=TEXT,
+                       font=(FONT, 10), anchor="w", highlightthickness=0, bd=0).pack(fill="x", padx=16, pady=(0, 10))
+
         # 1) 새 문자
         c1 = card("새 문자", "폰에 새 문자가 오면")
         check(c1, "인증번호가 있으면 PC 클립보드에 바로 복사 (Ctrl+V 만 누르면 돼요)", "auto_code")
@@ -4896,6 +4915,7 @@ class App(tk.Tk):
             [exe, "-s", serial, "--window-title", "폰 화면", *extra,
              "--push-target=" + (self.settings.get("push_dir") or "/sdcard/Download").rstrip("/") + "/"],     # 끌어놓은 파일이 가는 폰 폴더
             creationflags=NOWIN)
+        self._pin_start()
         self.status.set("폰 화면을 띄웠어요. 창을 클릭하고 PC 키보드로 치세요 (한글은 아래 '폰에 입력' 칸이 편해요).")
 
     # ---------- 화면 녹화 ----------
@@ -5160,6 +5180,88 @@ class App(tk.Tk):
         if self.rec_stopping:                          # 버튼으로 멈췄으면 미러링은 이어서
             self.rec_stopping = False
             self.mirror()
+
+    # ---------- 미러링 창 '📌 고정' (항상 맨 위) ----------
+    pin_btn = None
+
+    def _user32(self):
+        from ctypes import wintypes
+        u = ctypes.WinDLL("user32")
+        u.GetParent.restype = u.WindowFromPoint.restype = u.GetAncestor.restype = wintypes.HWND
+        u.GetParent.argtypes = u.IsIconic.argtypes = [wintypes.HWND]
+        u.WindowFromPoint.argtypes = [wintypes.POINT]
+        u.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+        u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        u.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+        u.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
+        return u
+
+    def _set_topmost(self, u, hwnd, on):
+        u.SetWindowPos(hwnd, ctypes.c_void_p(-1 if on else -2), 0, 0, 0, 0, 0x1 | 0x2 | 0x10)   # 크기·위치·포커스는 그대로
+
+    def _pin_start(self):
+        if self.pin_btn:
+            return
+        u = self._user32()
+        w = self.pin_btn = tk.Toplevel(self)
+        w.withdraw()
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        w.label = tk.Label(w, font=(FONT, 9, "bold"), cursor="hand2")
+        w.label.pack(fill="both", expand=True)
+        w.label.bind("<ButtonRelease-1>", lambda e: self.toggle_pin())
+        w.update_idletasks()
+        w.hwnd = u.GetParent(w.winfo_id()) or w.winfo_id()
+        u.SetWindowLongW(w.hwnd, -20, u.GetWindowLongW(w.hwnd, -20) | 0x80 | 0x08000000)   # 작업 표시줄 X, 포커스 X
+        w.geo = None
+        self._pin_paint()
+        self._pin_tick()
+
+    def _pin_paint(self):
+        on = bool(self.settings.get("pin_mirror"))
+        self.pin_btn.label.configure(text="📌 고정됨" if on else "📌 고정", bg=ACC if on else "#3a4154", fg="#ffffff")
+
+    def toggle_pin(self):
+        on = not self.settings.get("pin_mirror")
+        self._set_setting("pin_mirror", on)
+        self._pin_paint()
+        hwnd = self._mirror_hwnd()
+        if hwnd:
+            u = self._user32()
+            self._set_topmost(u, hwnd, on)
+            self._set_topmost(u, self.pin_btn.hwnd, True)
+        self.status.set("📌 폰 화면 창을 맨 위에 고정했어요." if on else "고정을 풀었어요.")
+
+    def _pin_tick(self):
+        """'폰 화면' 제목 줄을 따라다닌다. 다른 창에 가려지면 버튼도 숨는다."""
+        w = self.pin_btn
+        if not w:
+            return
+        if not self.mirror_proc or self.mirror_proc.poll() is not None:
+            w.destroy()
+            self.pin_btn = None
+            return
+        from ctypes import wintypes
+        u, hwnd, show = self._user32(), self._mirror_hwnd(), False
+        if hwnd and not u.IsIconic(hwnd):
+            if self.settings.get("pin_mirror") and not u.GetWindowLongW(hwnd, -20) & 0x8:
+                self._set_topmost(u, hwnd, True)             # 새로 뜬 창에도 고정을 이어 준다
+                self._set_topmost(u, w.hwnd, True)
+            r = wintypes.RECT()
+            u.GetWindowRect(hwnd, ctypes.byref(r))
+            x, y = r.left + 95, r.top + 3
+            hit = u.WindowFromPoint(wintypes.POINT(x - 4, y + 12))
+            show = bool(hit) and u.GetAncestor(hit, 2) == hwnd
+            if show and (x, y) != w.geo:
+                w.geo = (x, y)
+                w.geometry(f"66x24+{x}+{y}")
+        if show and w.state() == "withdrawn":
+            w.deiconify()
+            self._set_topmost(u, w.hwnd, True)
+        elif not show and w.state() != "withdrawn":
+            w.withdraw()
+        self.after(150, self._pin_tick)
 
     def send_text(self, send=False):
         """입력칸의 글을 폰에 붙여 넣는다: 클립보드에 담고 → 미러링 창을 앞으로 → Ctrl+V → 다시 이 창으로.

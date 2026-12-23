@@ -1,8 +1,8 @@
 {
-  "version": "1.27.0",
+  "version": "1.28.0",
   "url": "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/picker.py",
-  "sha256": "99901dc61671eb8e09bf91360ef8272002bca911ef4c789b84393f62668da8a9",
-  "notes": "# 1.27.0\n- \"클립보드 폰 전송\" 버튼: PC 에서 캡처·복사한 그림을 폰 갤러리(MirrorPick 폴더)에 바로 넣어요.",
-  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.27.0/MirrorAndPick-Setup-1.27.0.exe",
-  "installer_sha256": "6af2fc8713604a4997631a73941336f57ce822007e05ebc68fc143bb5f0e8bce"
+  "sha256": "3f85f26a1b0e3924425e6179071c3831d2472d59fa277bb3bd664f13e290afa5",
+  "notes": "# 1.28.0\n- USB 케이블을 꽂으면 미러링 창이 자동으로 떠요 (자동화 화면에서 끌 수 있어요).\n- \"폰 화면\" 제목 줄에 📌 고정 버튼: 누르면 창이 항상 맨 위에 떠 있어요.",
+  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.28.0/MirrorAndPick-Setup-1.28.0.exe",
+  "installer_sha256": "21ec8390ca710282e12b4323727438e62b5c49d59e6b411b0e2a7b551194e838"
 }

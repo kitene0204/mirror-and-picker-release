@@ -1,8 +1,8 @@
 {
-  "version": "1.28.0",
+  "version": "1.29.0",
   "url": "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/picker.py",
-  "sha256": "3f85f26a1b0e3924425e6179071c3831d2472d59fa277bb3bd664f13e290afa5",
-  "notes": "# 1.28.0\n- USB 케이블을 꽂으면 미러링 창이 자동으로 떠요 (자동화 화면에서 끌 수 있어요).\n- \"폰 화면\" 제목 줄에 📌 고정 버튼: 누르면 창이 항상 맨 위에 떠 있어요.",
-  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.28.0/MirrorAndPick-Setup-1.28.0.exe",
-  "installer_sha256": "21ec8390ca710282e12b4323727438e62b5c49d59e6b411b0e2a7b551194e838"
+  "sha256": "5b33683febcf79a58b571551f02c8d29dd13e53c643c969e221bd8236dd63cb6",
+  "notes": "# 1.29.0\n- \"폰 미러링\" 바로가기: 본창 없이 폰 화면만 띄워요 (작업 표시줄에 고정해 두면 편해요).",
+  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.29.0/MirrorAndPick-Setup-1.29.0.exe",
+  "installer_sha256": "9128d83bd70dc6fb22f314a1a415d8d16915170f0319b3e412188986465a96ad"
 }

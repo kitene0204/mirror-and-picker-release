@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-APP_VERSION = "1.28.0"
+APP_VERSION = "1.29.0"
 # 자동 업데이트: 공개 저장소의 latest.json 을 확인한다 (DragShift 와 같은 방식)
 UPDATE_URL = "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/latest.json"
 
@@ -845,7 +845,7 @@ class PhoneButton(tk.Canvas):
 
 # ---------- 트레이 아이콘 · 중복 실행 방지 · 부팅 때 자동 실행 ----------
 TRAY_CLASS = "MirrorAndPickTray"
-TRAY_CALLBACK, TRAY_SHOW = 0x8001, 0x8002          # WM_APP+1, WM_APP+2
+TRAY_CALLBACK, TRAY_SHOW, TRAY_MIRROR = 0x8001, 0x8002, 0x8003   # WM_APP+1, +2, +3
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "MirrorAndPick"
 
@@ -880,8 +880,8 @@ def autostart_set(on):
                 pass
 
 
-def single_instance():
-    """처음 켠 것이면 뮤텍스 핸들, 이미 켜져 있으면 그 창을 불러내고 None."""
+def single_instance(message=TRAY_SHOW):
+    """처음 켠 것이면 뮤텍스 핸들, 이미 켜져 있으면 그 앱에 message 를 보내고 None."""
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.CreateMutexW.restype = ctypes.c_void_p
     k.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
@@ -894,7 +894,8 @@ def single_instance():
     u.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
     hwnd = u.FindWindowW(TRAY_CLASS, None)
     if hwnd:
-        u.PostMessageW(hwnd, TRAY_SHOW, 0, 0)
+        u.AllowSetForegroundWindow(0xFFFFFFFF)          # 이미 켜진 앱이 창을 앞으로 가져올 수 있게
+        u.PostMessageW(hwnd, message, 0, 0)
     return None
 
 
@@ -1000,6 +1001,9 @@ class TrayIcon:
                     self.post("show")
                 elif lp == 0x205:                                         # 오른쪽 클릭
                     menu(hwnd)
+                return 0
+            if msg == TRAY_MIRROR:
+                self.post("mirror")
                 return 0
             if msg == TRAY_SHOW:
                 self.post("show")
@@ -1559,7 +1563,7 @@ class App(tk.Tk):
                 self.destroy()
                 return
             if what == "mirror":
-                self.mirror()
+                self.mirror_only()
             else:
                 self.show_window()
         self.after(200, self._poll_tray)
@@ -5263,6 +5267,19 @@ class App(tk.Tk):
             w.withdraw()
         self.after(150, self._pin_tick)
 
+    def mirror_only(self):
+        """'폰 미러링' 바로가기(--mirror): 본창은 그대로 두고 폰 화면만 띄운다."""
+        hwnd = self._mirror_hwnd()
+        if hwnd:                                            # 이미 떠 있으면 앞으로
+            u = ctypes.windll.user32
+            if u.IsIconic(ctypes.c_void_p(hwnd)):
+                u.ShowWindow(ctypes.c_void_p(hwnd), 9)
+            u.SetForegroundWindow(ctypes.c_void_p(hwnd))
+            return
+        self.mirror()
+        if not (self.mirror_proc and self.mirror_proc.poll() is None):
+            self.toast("폰을 못 찾았어요", "USB 연결을 확인한 뒤 '폰 미러링'을 다시 눌러 주세요.")
+
     def send_text(self, send=False):
         """입력칸의 글을 폰에 붙여 넣는다: 클립보드에 담고 → 미러링 창을 앞으로 → Ctrl+V → 다시 이 창으로.
         send=True(Ctrl+Enter)면 붙인 뒤 폰의 '전송' 버튼(없으면 Enter)까지 누른다."""
@@ -5321,6 +5338,10 @@ if __name__ == "__main__":
     if "--selftest" in sys.argv:
         selftest(sys.argv[sys.argv.index("--selftest") + 1])
         sys.exit()
-    instance = single_instance()
+    mirror_only = "--mirror" in sys.argv
+    instance = single_instance(TRAY_MIRROR if mirror_only else TRAY_SHOW)
     if instance:
-        App(in_tray="--tray" in sys.argv, instance=instance).mainloop()
+        app = App(in_tray=mirror_only or "--tray" in sys.argv, instance=instance)
+        if mirror_only:
+            app.after(600, app.mirror_only)
+        app.mainloop()

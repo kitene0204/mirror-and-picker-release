@@ -1,8 +1,8 @@
 {
-  "version": "1.29.0",
+  "version": "1.35.1",
   "url": "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/picker.py",
-  "sha256": "5b33683febcf79a58b571551f02c8d29dd13e53c643c969e221bd8236dd63cb6",
-  "notes": "# 1.29.0\n- \"폰 미러링\" 바로가기: 본창 없이 폰 화면만 띄워요 (작업 표시줄에 고정해 두면 편해요).",
-  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.29.0/MirrorAndPick-Setup-1.29.0.exe",
-  "installer_sha256": "9128d83bd70dc6fb22f314a1a415d8d16915170f0319b3e412188986465a96ad"
+  "sha256": "d2803dd357987128bcb59dac5b03b6972f5c8dc110fd81b208ef239bdd44a6f8",
+  "notes": "- 캡처·복사한 그림을 미러링 창이나 '폰에 입력' 칸에서 Ctrl+V 로 폰에 보내요. 3분 뒤 저절로 지워져요.\n- 계속 남길 그림은 왼쪽 '이미지 폰에 보관'을 누르세요.\n- 폰과 패드를 함께 꽂으면 두 화면이 나란히 뜨고, 창마다 '📌 고정'과 '✍ 입력'이 붙어요.\n- 미러링 창 옆에서 바로 한글을 입력할 수 있어요.\n- 케이블 없이 처음부터 무선으로 연결할 수 있고, 안 될 때는 까닭을 알려 줘요.\n- '완전히 종료' 아이콘이 깨지던 것을 고쳤어요.",
+  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.35.1/MirrorAndPick-Setup-1.35.1.exe",
+  "installer_sha256": "96391f8e969c3c2c4fa48622bc94cbac557046ef93c3ae80006dd69a4c744460"
 }

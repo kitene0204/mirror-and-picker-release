@@ -12,10 +12,11 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
 from pathlib import Path
+from types import SimpleNamespace
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-APP_VERSION = "1.29.0"
+APP_VERSION = "1.35.1"
 # 자동 업데이트: 공개 저장소의 latest.json 을 확인한다 (DragShift 와 같은 방식)
 UPDATE_URL = "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/latest.json"
 
@@ -295,12 +296,49 @@ except OSError:
     IGNORED_SERIALS = set()
 
 
+def is_wifi(serial):
+    """Wi-Fi 로 붙은 폰인지. '192.168.0.10:5555' 모양이거나 무선 디버깅이 스스로 붙은 'adb-…._adb-tls-connect._tcp' 모양."""
+    return ":" in serial or "._adb-tls-connect" in serial
+
+
+def mdns_services(kind):
+    """같은 공유기에서 '무선 디버깅'을 켠 폰의 주소들. kind: "pairing"(코드 창이 떠 있음) 또는 "connect"."""
+    try:
+        out = adb("mdns", "services", timeout=8).stdout.decode("utf-8", "replace")
+    except Exception:
+        return []
+    return re.findall(rf"_adb-tls-{kind}\._tcp\.?\s+(\d+\.\d+\.\d+\.\d+:\d+)", out)
+
+
+def adb_connect(addr, timeout=12):
+    """adb connect 의 답. 폰에 닿지 못해 시간이 다 되면 빈 글자."""
+    try:
+        r = adb("connect", addr, timeout=timeout)
+        return (r.stdout + r.stderr).decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        return ""
+
+
+def wifi_reason(phone_ip):
+    """폰의 Wi-Fi 주소에 닿지 못할 때, PC 주소와 견주어 까닭을 알려 준다."""
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
+            sk.connect((phone_ip, 5555))
+            mine = sk.getsockname()[0]
+    except OSError:
+        return "PC가 인터넷(공유기)에 연결돼 있지 않아요."
+    if mine.rsplit(".", 1)[0] != phone_ip.rsplit(".", 1)[0]:
+        return f"폰({phone_ip})과 PC({mine})가 서로 다른 공유기에 있어요. 같은 공유기에 연결해 주세요."
+    return f"폰({phone_ip})과 PC({mine})는 같은 공유기인데 막혀 있어요. 폰의 VPN이나 게스트 Wi-Fi를 꺼 보세요."
+
+
 def find_serial():
     out = adb("devices").stdout.decode("utf-8", "replace").splitlines()[1:]
     ok = [l.split()[0] for l in out if l.strip().endswith("device") and l.split()[0] not in IGNORED_SERIALS]
     if not ok:
         return None
-    ok.sort(key=lambda x: ":" in x)       # 케이블과 Wi-Fi 가 둘 다 잡히면 케이블을 먼저 쓴다
+    ok.sort(key=lambda x: (is_wifi(x), not x.endswith(":5555")))       # 케이블과 Wi-Fi 가 둘 다 잡히면 케이블을 먼저 쓴다
     try:                                  # 폰이 여러 대 꽂혀 있으면 마지막으로 고른 폰을 쓴다
         want = (CACHE / "device.txt").read_text().strip()
         if want in ok:
@@ -449,6 +487,12 @@ _VK_MOD = {0x10, 0xA0, 0xA1, 0x11, 0xA2, 0xA3, 0x12, 0xA4, 0xA5, 0x5B, 0x5C, 0x1
 _VK_EXT = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E}
 
 
+def _clipboard_has_image():
+    """글자가 없고 그림(또는 복사한 파일)만 있을 때. 글자가 있으면 원래대로 글자를 붙여 넣는다."""
+    has = ctypes.windll.user32.IsClipboardFormatAvailable
+    return not has(13) and bool(has(8) or has(15))          # CF_UNICODETEXT / CF_DIB / CF_HDROP
+
+
 def _set_clipboard(text):
     u, k = ctypes.windll.user32, ctypes.windll.kernel32
     k.GlobalAlloc.restype = ctypes.c_void_p
@@ -487,6 +531,8 @@ class HangulTyper:
         self.comp = HangulComposer()
         self.synced = ""
         self.title = "폰 화면"
+        self.image_paste = None                   # image_paste(hwnd) -> 미러링 창이면 그림을 보내고 True
+        self._v_eaten = False
         self._hwnd, self._hwnd_t = 0, 0.0
         threading.Thread(target=self._hook_thread, daemon=True).start()
         threading.Thread(target=self._worker, daemon=True).start()
@@ -516,6 +562,17 @@ class HangulTyper:
                 if n < 0:
                     return u.CallNextHookEx(None, n, wp, lp)
                 kb = ctypes.cast(lp, ctypes.POINTER(KB)).contents
+                if kb.vk == 0x56 and kb.extra != HK_MAGIC and self.image_paste:     # 그림 Ctrl+V: 폰 갤러리로
+                    if wp in (0x101, 0x105):
+                        if self._v_eaten:
+                            self._v_eaten = False
+                            return 1
+                    elif self._v_eaten:                           # 누르고 있을 때 반복되는 것
+                        return 1
+                    elif (pressed(0x11) and not pressed(0x12) and _clipboard_has_image()
+                            and self.image_paste(u.GetForegroundWindow())):
+                        self._v_eaten = True
+                        return 1
                 if kb.extra == HK_MAGIC or not self._mirror_front():
                     return u.CallNextHookEx(None, n, wp, lp)
                 down = wp in (0x100, 0x104)
@@ -1103,6 +1160,8 @@ class App(tk.Tk):
         self.size = 150
         self.busy = False
         self.mirror_proc = None
+        self.extra_mirrors = {}
+        self.extra_targets = {}                   # hw -> (창 프로세스, serial)
         self.press = None
         self.dragging = False
         self.folder_var = tk.StringVar(value="전체")
@@ -1111,10 +1170,12 @@ class App(tk.Tk):
         self._build()
         self.hk_msgs = queue.Queue()
         self.typer = HangulTyper(self.hk_msgs.put)
+        self.typer.image_paste = self._paste_image
         self.after(300, self._poll_hk)
         self.after(60, self._dark_titlebar)
         self.after(200, self.sync)
         self.after(6000, self._watch_phone)
+        self.after(8000, self._clip_tick)
         self.after(12000, self._auto_refresh)
         self.after(800, self.load_mics)
         self.after(9000, self._start_auto)
@@ -1157,14 +1218,14 @@ class App(tk.Tk):
         self.dev_name.pack(fill="x", padx=(14, 62), pady=(12, 0))
         self.dev_state = tk.Label(card, text="● 확인 중", bg=CARD, fg=WARN, font=(FONT, 9), anchor="w")
         self.dev_state.pack(fill="x", padx=(14, 62), pady=(2, 16))
-        self.dev_hint = tk.Label(card, text="", bg=CARD, fg=SUB, font=(FONT, 8), anchor="w")
+        self.dev_hint = tk.Label(card, text="", bg=CARD, fg=TEXT, font=(FONT, 10), anchor="w")
         self.dev_hint.pack(fill="x", padx=(14, 62), pady=(0, 14))
         for w in (card, self.dev_name, self.dev_state, self.dev_hint):
             w.configure(cursor="hand2")
             w.bind("<Button-1>", lambda e: self.switch_device())
         FlatButton(card, "🔄  다시 연결", self.reconnect, kind="primary", padx=10, pady=6).pack(
             fill="x", padx=14, pady=(0, 12))
-        PhoneButton(card, self.mirror).place(relx=1.0, x=-8, y=6, anchor="ne")
+        PhoneButton(card, self.mirror_all).place(relx=1.0, x=-8, y=6, anchor="ne")
 
         for text, cmd in (("📷   사진", lambda: (self.show_page("photo"), self.sync())),
                           ("💬   문자", lambda: self.show_page("sms")),
@@ -1173,20 +1234,20 @@ class App(tk.Tk):
                           ("📂   파일", lambda: self.show_page("files")),
                           *((("🗂   정리", lambda: self.show_page("plan")),) if self.PLAN_HOME.exists() else ()),
                           ("⚙   자동화", lambda: self.show_page("auto")),
-                          ("📱   화면 미러링", self.mirror),
+                          ("📱   화면 미러링", self.mirror_all),
                           ("📶   무선 연결", self.wireless), ("⬆   업데이트", self.update_check)):
             b = FlatButton(side, text, cmd, kind="nav", anchor="w", padx=22, pady=5)
             b.pack(fill="x")
-            if cmd == self.mirror:                     # 미러링 바로 아래에 녹화 버튼과 소리 고르기
+            if cmd == self.mirror_all:                   # 미러링 바로 아래에 녹화 버튼과 소리 고르기
                 self.rec_btn = FlatButton(side, "⏺   화면 녹화", self.toggle_record, kind="nav", anchor="w", padx=22, pady=5)
                 self.rec_btn.pack(fill="x")
-                FlatButton(side, "📋   클립보드 폰 전송", self.send_clipboard, kind="nav", anchor="w",
+                FlatButton(side, "📋   이미지 폰에 보관", self.send_clipboard, kind="nav", anchor="w",
                            padx=22, pady=5).pack(fill="x")
 
         self.hk_lbl = tk.Label(side, text="", bg=PANEL, fg=OK, font=(FONT, 10, "bold"))
         self.hk_lbl.pack(side="bottom", anchor="w", padx=22)
         tk.Label(side, text=f"v{APP_VERSION}", bg=PANEL, fg=SUB, font=(FONT, 9)).pack(side="bottom", anchor="w", padx=22, pady=6)
-        FlatButton(side, "⏻   완전히 종료", self.quit_app, kind="nav", anchor="w", padx=22, pady=4).pack(
+        FlatButton(side, "✖   완전히 종료", self.quit_app, kind="nav", anchor="w", padx=22, pady=4).pack(
             side="bottom", fill="x")
 
         # ── 오른쪽 본문 ──
@@ -1253,6 +1314,7 @@ class App(tk.Tk):
         self.send_entry.pack(side="left", fill="x", expand=True, padx=12, ipady=7)
         self.send_entry.bind("<Return>", lambda e: self.send_text())
         self.send_entry.bind("<Control-Return>", lambda e: self.send_text(send=True))
+        self.send_entry.bind("<<Paste>>", lambda e: self._paste_in_box(None))
         FlatButton(row, "입력  Enter", self.send_text).pack(side="left")
         FlatButton(row, "입력 + 전송  Ctrl+Enter", lambda: self.send_text(send=True), kind="primary").pack(side="left", padx=(8, 0))
 
@@ -1314,7 +1376,7 @@ class App(tk.Tk):
 
     def _on_usb(self, serial):
         """USB 케이블을 새로 꽂으면 미러링 창을 띄운다 (자동화 화면에서 끌 수 있다)."""
-        here = bool(serial) and ":" not in serial
+        here = bool(serial) and not is_wifi(serial)
         plugged = here and self.usb_here is False
         self.usb_here = here
         if plugged and self.settings.get("auto_mirror", True):
@@ -1330,13 +1392,18 @@ class App(tk.Tk):
             return None
         self.wifi_tried = time.time()
         adb("connect", f.read_text().strip(), timeout=8)
-        return find_serial()
+        s = find_serial()
+        if not s:                                        # 주소가 바뀌었거나 재부팅한 폰: 무선 디버깅이 켜져 있으면 그쪽으로
+            for addr in mdns_services("connect"):
+                adb("connect", addr, timeout=8)
+            s = find_serial()
+        return s
 
     def _arm_wifi(self, serial):
         """무선 연결을 써 온 폰을 케이블로 꽂으면 무선을 다시 켜 둔다 (폰을 재부팅하면 꺼지기 때문).
-        폰과 PC 가 같은 네트워크일 때만 한다."""
+        무선 디버깅으로 붙은 폰도 주소가 안 바뀌는 5555 번으로 옮긴다. 폰과 PC 가 같은 네트워크일 때만 한다."""
         f = CACHE / "wifi.txt"
-        if ":" in serial or not f.exists() or serial == self.wifi_armed:
+        if serial.endswith(":5555") or not f.exists() or serial == self.wifi_armed:
             return
         self.wifi_armed = serial
         import socket
@@ -1611,7 +1678,7 @@ class App(tk.Tk):
             self.dev_name.configure(text=name)
             self.dev_state.configure(text=state, fg=OK if ok else WARN)
             n = len(connected_serials()) if ok else 0
-            self.dev_hint.configure(text=f"폰 {n}대 연결됨 — 눌러서 바꾸기" if n > 1 else "")
+            self.dev_hint.configure(text=f"⇄  전환 ({n}대 연결)" if n > 1 else "")
         self.after(0, f)
 
     def reconnect(self):
@@ -1677,7 +1744,7 @@ class App(tk.Tk):
                 name = prop("settings", "get", "secure", "bluetooth_name")
             if not name or name == "null":
                 name = prop("getprop", "ro.product.model")                    # 이름이 없으면 기종
-            self.set_device(name or self.serial, "● Wi-Fi 연결됨" if ":" in self.serial else "● USB 연결됨", True)
+            self.set_device(name or self.serial, "● Wi-Fi 연결됨" if is_wifi(self.serial) else "● USB 연결됨", True)
             items = []
             for rdir in REMOTE_DIRS:
                 folder = rdir.rsplit("/", 1)[-1]
@@ -1758,13 +1825,13 @@ class App(tk.Tk):
             self.open_album(album, keep=True)
 
     def wireless(self):
-        """USB 로 연결된 폰을 Wi-Fi(무선) 연결로 전환한다 — 한 번 하면 케이블을 뽑아도 된다."""
+        """케이블이 꽂혀 있으면 그 폰을 Wi-Fi 연결로 바꾸고, 없으면 코드로 연결하는 창을 띄운다."""
         def work():
             s = find_serial()
             if not s:
-                self.set_status("무선 전환은 처음에 USB 연결이 한 번 필요해요. 케이블로 연결한 뒤 다시 눌러 주세요.")
+                self.after(0, self.wireless_dialog)
                 return
-            if ":" in s:
+            if is_wifi(s):
                 self.set_status("이미 무선(Wi-Fi)으로 연결돼 있어요.")
                 return
             self.set_status("무선 연결을 준비하는 중…")
@@ -1776,14 +1843,173 @@ class App(tk.Tk):
             ip = m.group(1)
             adb("tcpip", "5555", serial=s)
             time.sleep(2.5)
-            res = adb("connect", f"{ip}:5555", timeout=15).stdout.decode("utf-8", "replace")
+            res = adb_connect(f"{ip}:5555")
             if "connected" in res:
                 (CACHE / "wifi.txt").write_text(f"{ip}:5555")
                 self.set_status(f"✔ 무선 연결됨 ({ip}). 이제 USB 케이블을 뽑아도 돼요.")
                 self.after(0, self.sync)
             else:
-                self.set_status("무선 연결에 실패했어요: " + res.strip()[:120])
+                self.set_status("무선 연결에 실패했어요. " + wifi_reason(ip))
         threading.Thread(target=work, daemon=True).start()
+
+    pair_win = None
+
+    def wireless_dialog(self):
+        """케이블 없이 연결: 폰의 '무선 디버깅' 6자리 코드로 짝을 맺는다 (Android 11 이상)."""
+        if self.pair_win and self.pair_win.winfo_exists():
+            self.pair_win.lift()
+            return
+        d = self.pair_win = tk.Toplevel(self)
+        d.title("케이블 없이 무선 연결")
+        d.configure(bg=PANEL)
+        d.transient(self)
+        d.resizable(False, False)
+        d.geometry(f"+{self.winfo_rootx() + 300}+{self.winfo_rooty() + 100}")
+
+        def label(text, fg=TEXT, size=10, bold=False, pady=(0, 0)):
+            w = tk.Label(d, text=text, bg=PANEL, fg=fg, justify="left", anchor="w", wraplength=420,
+                         font=(FONT, size, "bold") if bold else (FONT, size))
+            w.pack(fill="x", padx=22, pady=pady)
+            return w
+
+        def entry(parent, var, width, size=11):
+            return tk.Entry(parent, textvariable=var, width=width, bg=CARD, fg=TEXT, insertbackground=TEXT,
+                            relief="flat", font=(FONT, size), highlightthickness=1,
+                            highlightbackground=LINE, highlightcolor=ACC)
+
+        label("케이블 없이 무선 연결", size=13, bold=True, pady=(18, 8))
+        label("1. 폰을 PC와 같은 Wi-Fi(공유기)에 연결하세요.\n"
+              "2. 폰 설정 → 개발자 옵션 → '무선 디버깅'을 켜고, 그 글자를 눌러 들어가세요.\n"
+              "3. '페어링 코드로 기기 페어링'을 누르세요. 코드 창은 닫지 마세요.\n"
+              "4. 폰에 나온 6자리 코드를 아래에 쓰고 연결을 누르세요.")
+        code, addr, port = tk.StringVar(), tk.StringVar(), tk.StringVar()
+        form = tk.Frame(d, bg=PANEL)
+        form.pack(fill="x", padx=22, pady=(14, 4))
+        tk.Label(form, text="6자리 코드", bg=PANEL, fg=SUB, font=(FONT, 10)).grid(row=0, column=0, sticky="w")
+        code_box = entry(form, code, 9, 16)
+        code_box.grid(row=0, column=1, sticky="w", padx=12, pady=4, ipady=4)
+        tk.Label(form, text="코드 창의 주소", bg=PANEL, fg=SUB, font=(FONT, 10)).grid(row=1, column=0, sticky="w")
+        entry(form, addr, 24).grid(row=1, column=1, sticky="w", padx=12, pady=4, ipady=4)
+        port_lbl = tk.Label(form, text="연결 주소", bg=PANEL, fg=SUB, font=(FONT, 10))
+        port_box = entry(form, port, 24)
+        msg = label("코드 창을 띄우면 주소는 저절로 채워져요. 안 채워지면 직접 써 주세요.", fg=SUB, size=9, pady=(4, 0))
+        row = tk.Frame(d, bg=PANEL)
+        row.pack(fill="x", padx=22, pady=16)
+        state = {"busy": False, "paired": "", "auto": "", "closed": False}
+
+        def say(text, color=SUB):
+            self.after(0, lambda: d.winfo_exists() and msg.configure(text=text, fg=color))
+
+        def closed(e):
+            if e.widget is d:
+                state["closed"] = True
+        d.bind("<Destroy>", closed)
+
+        def fill(found):                                 # 직접 고쳐 쓴 주소는 건드리지 않는다
+            if d.winfo_exists() and not state["busy"] and addr.get().strip() == state["auto"] and found != state["auto"]:
+                state["auto"] = found
+                addr.set(found)
+                msg.configure(text="✔ 폰을 찾았어요. 6자리 코드를 써 주세요.", fg=OK)
+
+        def look():
+            while not state["closed"]:
+                found = mdns_services("pairing")
+                if found and not state["closed"]:
+                    self.after(0, lambda f=found[0]: fill(f))
+                time.sleep(1.5)
+
+        def ask_port():
+            if d.winfo_exists():
+                port_lbl.grid(row=2, column=0, sticky="w")
+                port_box.grid(row=2, column=1, sticky="w", padx=12, pady=4, ipady=4)
+                port_box.focus_set()
+
+        def work(pin, where, manual):
+            try:
+                host = where.rsplit(":", 1)[0]
+                if state["paired"] != host:
+                    say("폰과 짝을 맺는 중…")
+                    try:
+                        r = adb("pair", where, pin, timeout=30)
+                        out = (r.stdout + r.stderr).decode("utf-8", "replace")
+                    except subprocess.TimeoutExpired:
+                        out = ""
+                    if "Successfully paired" not in out:
+                        say("짝을 맺지 못했어요. 코드 창을 닫았다가 다시 열고, 새 코드와 주소를 써 주세요.\n"
+                            + (wifi_reason(host) if "다른" in wifi_reason(host) or not out else
+                               "(폰과 PC가 같은 공유기에 있어야 해요)"), WARN)
+                        return
+                    state["paired"] = host
+                say("연결하는 중…")
+                with self.watch_lock:                    # 5초마다 도는 연결 확인과 겹치지 않게
+                    serial = self._pair_connect(host, manual)
+                    if not serial:
+                        say("짝은 맺었어요! 코드 창을 닫고, 무선 디버깅 화면의 'IP 주소 및 포트'를\n"
+                            "'연결 주소'에 쓴 뒤 연결을 다시 눌러 주세요.", WARN)
+                        self.after(0, ask_port)
+                        return
+                    say("다음에도 저절로 붙게 준비하는 중… (폰에 허용 창이 뜨면 '항상 허용'을 눌러 주세요)")
+                    fixed = self._pair_keep(serial, host)
+                self.set_status(f"✔ 케이블 없이 무선 연결됐어요 ({host})." if fixed else
+                                f"✔ 무선 연결됐어요 ({host}). 폰의 '무선 디버깅'은 켜 둬 주세요.")
+                self.after(0, lambda: d.winfo_exists() and d.destroy())
+                self.after(0, self.sync)
+            except Exception as e:
+                say("연결하다가 문제가 생겼어요: " + (type(e).__name__ + " " + str(e))[:120], WARN)
+            finally:
+                state["busy"] = False
+
+        def go(_=None):
+            if state["busy"]:
+                return
+            pin, where, manual = re.sub(r"\D", "", code.get()), addr.get().strip(), port.get().strip()
+            shape = r"\d+\.\d+\.\d+\.\d+:\d+"
+            if not re.fullmatch(shape, where):
+                say("코드 창에 나온 'IP 주소 및 포트'를 그대로 써 주세요. 예: 192.168.0.10:37123", WARN)
+            elif state["paired"] != where.rsplit(":", 1)[0] and len(pin) != 6:
+                say("폰에 나온 숫자 6자리를 써 주세요.", WARN)
+            elif manual and not re.fullmatch(shape, manual):
+                say("연결 주소는 192.168.0.10:41234 처럼 써 주세요.", WARN)
+            else:
+                state["busy"] = True
+                threading.Thread(target=work, args=(pin, where, manual), daemon=True).start()
+        for b in (code_box, port_box):
+            b.bind("<Return>", go)
+        FlatButton(row, "연결", go, kind="primary").pack(side="right")
+        FlatButton(row, "닫기", d.destroy).pack(side="right", padx=8)
+        code_box.focus_set()
+        threading.Thread(target=look, daemon=True).start()
+
+    def _pair_connect(self, host, manual=""):
+        """짝을 맺은 폰에 붙는다. 붙은 폰의 serial, 못 붙으면 None. (연결 포트는 코드 창의 포트와 다르다)"""
+        before = set(connected_serials())
+        for _ in range(8):
+            for a in [manual] if manual else [x for x in mdns_services("connect") if x.rsplit(":", 1)[0] == host]:
+                adb_connect(a)
+            for s in connected_serials():
+                if s.startswith(host + ":") or (is_wifi(s) and ":" not in s and s not in before):
+                    return s
+            time.sleep(1)
+        return None
+
+    def _pair_keep(self, serial, host):
+        """주소가 안 바뀌는 5555 번으로 옮겨, 다음부터 저절로 붙게 한다. 됐으면 True."""
+        fixed = f"{host}:5555"
+        CACHE.mkdir(parents=True, exist_ok=True)
+        (CACHE / "wifi.txt").write_text(fixed)
+        if serial != fixed:
+            adb("tcpip", "5555", serial=serial, timeout=15)
+        for _ in range(8):
+            time.sleep(2)
+            if fixed in connected_serials():
+                return True
+            adb_connect(fixed)
+        if fixed in connected_serials():
+            return True
+        for a in mdns_services("connect"):               # 안 되면 무선 디버깅 연결로 되돌아간다
+            if a.rsplit(":", 1)[0] == host:
+                adb_connect(a)
+        return False
 
     # ---------- 사진 그리기 ----------
     def cover(self, item):
@@ -3273,8 +3499,31 @@ class App(tk.Tk):
 
     clip_busy = False
 
-    def send_clipboard(self):
-        """PC 에서 캡처·복사해 둔 그림(또는 그림 파일)을 폰 갤러리(MirrorPick 폴더)에 넣는다."""
+    def _paste_image(self, hwnd):
+        """키 훅 스레드에서 부른다. 앞에 있는 창이 미러링 창이면 그 기기로 그림을 보낸다."""
+        pid = ctypes.c_ulong()
+        ctypes.windll.user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
+        for proc, serial in [(self.mirror_proc, self.mirror_serial), *self.extra_targets.values()]:
+            if proc and proc.poll() is None and proc.pid == pid.value:
+                self.after(0, lambda s=serial: self.send_clipboard(s, temp=True))
+                return True
+        title = ctypes.create_unicode_buffer(64)            # 프로그램을 다시 켜기 전에 띄워 둔 '폰 화면' 창
+        ctypes.windll.user32.GetWindowTextW(ctypes.c_void_p(hwnd), title, 64)
+        if title.value == "폰 화면":
+            self.after(0, lambda: self.send_clipboard(None, temp=True))
+            return True
+        return False
+
+    def _paste_in_box(self, target):
+        """'폰에 입력' 칸에서 Ctrl+V: 그림이면 폰 갤러리로 보내고, 글자면 평소처럼 칸에 붙여 넣는다."""
+        if not _clipboard_has_image():
+            return None
+        self.send_clipboard(target, temp=True)
+        return "break"
+
+    def send_clipboard(self, target=None, temp=False):
+        """PC 에서 캡처·복사해 둔 그림(또는 그림 파일)을 폰 갤러리(MirrorPick 폴더)에 넣는다.
+        temp(Ctrl+V)면 잠깐만 두고 지우고, 아니면(왼쪽 버튼) 계속 남긴다."""
         if self.clip_busy:
             return
         from PIL import ImageGrab
@@ -3300,7 +3549,7 @@ class App(tk.Tk):
 
         def work():
             try:
-                serial = find_serial()
+                serial = target or find_serial()
                 if not serial:
                     self.set_status("폰을 못 찾았어요. USB 연결을 확인해 주세요.")
                     return
@@ -3311,8 +3560,12 @@ class App(tk.Tk):
                         ok += 1
                         adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
                             "-d", f"file://{rdir}/{name}", serial=serial)
+                        if temp:
+                            entry = {"dev": self._hw_id(serial), "path": f"{rdir}/{name}", "at": time.time()}
+                            self.after(0, lambda e=entry: self._set_setting("clip_temp", self.settings["clip_temp"] + [e]))
                 if ok:
-                    self.set_status(f"✔ 그림 {ok}장을 폰 갤러리의 MirrorPick 폴더에 넣었어요. 첨부에서 맨 위에 보여요.")
+                    keep = "3분 뒤 폰에서 저절로 지워져요." if temp else "계속 남아 있어요."
+                    self.set_status(f"✔ 그림 {ok}장을 폰 갤러리의 MirrorPick 폴더에 넣었어요. {keep}")
                     self.after(0, lambda: self.toast("폰으로 보냈어요", f"갤러리 → MirrorPick 에 {ok}장", accent=OK))
                     self._load_albums(serial)
                 else:
@@ -3320,6 +3573,51 @@ class App(tk.Tk):
             finally:
                 self.clip_busy = False
         threading.Thread(target=work, daemon=True).start()
+
+    # ---------- 잠깐 넣은 그림 지우기 ----------
+    CLIP_KEEP = 180                  # 초. Ctrl+V 로 보낸 그림을 폰에 두는 시간
+    clip_cleaning = False
+
+    def _clip_tick(self):
+        """때가 지난 그림을 지운다. 폰이 빠져 있거나 프로그램을 껐으면 다음에 연결됐을 때 지운다."""
+        due = [e for e in self.settings.get("clip_temp", []) if time.time() - e["at"] >= self.CLIP_KEEP]
+        if due and not self.clip_cleaning:
+            self.clip_cleaning = True
+
+            def done(gone):
+                self._set_setting("clip_temp", [e for e in self.settings["clip_temp"] if e["path"] not in gone])
+                self.clip_cleaning = False
+
+            def work():
+                gone, serial = [], None
+                try:
+                    gone, serial = self._clip_delete(due)
+                finally:
+                    self.after(0, lambda: done(gone))
+                if serial:
+                    self._load_albums(serial)
+            threading.Thread(target=work, daemon=True).start()
+        self.after(10000, self._clip_tick)
+
+    def _clip_delete(self, due):
+        """프로그램이 넣었다고 적어 둔 그 파일만 지운다. (지운 경로들, 지운 기기) 를 돌려준다."""
+        gone, used = [], None
+        for serial in connected_serials():
+            hw = self._hw_id(serial)
+            for e in due:
+                if e["dev"] != hw or e["path"] in gone:
+                    continue
+                path = e["path"]
+                out = adb("shell", f"rm -f {self._q(path)}; [ -e {self._q(path)} ] || echo GONE",
+                          serial=serial, timeout=30).stdout.decode("utf-8", "replace")
+                if "GONE" not in out:
+                    continue
+                where = "_data='%s'" % path.replace("/sdcard", "/storage/emulated/0", 1).replace("'", "''")
+                adb("shell", f"content delete --uri content://media/external/file --where {self._q(where)}",
+                    serial=serial, timeout=30)               # 갤러리 목록에서도 뺀다
+                gone.append(path)
+                used = serial
+        return gone, used
 
     def _push_media(self, serial, path):
         ext = Path(path).suffix.lower() or ".jpg"
@@ -3432,6 +3730,7 @@ class App(tk.Tk):
         "backup_extra": "",                                  # 그 밖의 폰 폴더 (쉼표로 구분)
         "backup_auto": False,                                # 폰이 연결되면 자동 백업
         "push_dir": "/sdcard/Download",                      # PC → 폰 파일이 들어갈 폰 폴더
+        "clip_temp": [],                                     # 폰에 잠깐 넣은 그림 (때가 되면 지운다)
     }
     BACKUP_PRESETS = [("카메라", "/sdcard/DCIM/Camera"), ("스크린샷", "/sdcard/DCIM/Screenshots"),
                       ("Pictures", "/sdcard/Pictures"), ("다운로드", "/sdcard/Download"),
@@ -4919,8 +5218,70 @@ class App(tk.Tk):
             [exe, "-s", serial, "--window-title", "폰 화면", *extra,
              "--push-target=" + (self.settings.get("push_dir") or "/sdcard/Download").rstrip("/") + "/"],     # 끌어놓은 파일이 가는 폰 폴더
             creationflags=NOWIN)
+        self.mirror_serial = serial
         self._pin_start()
         self.status.set("폰 화면을 띄웠어요. 창을 클릭하고 PC 키보드로 치세요 (한글은 아래 '폰에 입력' 칸이 편해요).")
+
+    # ---------- 두 대째 화면 (폰 + 패드) ----------
+    mirror_serial = None
+
+    def mirror_all(self):
+        """미러링 버튼·바로가기: 고른 기기를 띄우고, 다른 기기가 더 꽂혀 있으면 그 화면도 옆에 띄운다.
+        📌 고정·✍ 입력은 창마다 있고, 녹화·한글 타자는 '폰 화면' 창에만 된다."""
+        running = bool(self.mirror_proc and self.mirror_proc.poll() is None)
+        if not running:
+            self.mirror()
+        if self.mirror_proc and self.mirror_proc.poll() is None:
+            if running and not self._extra_serials():
+                self.mirror()                            # 더 띄울 것이 없으면 "이미 떠 있어요" 안내
+            else:
+                self._mirror_extras()
+
+    def _hw_id(self, serial):
+        """같은 기기가 케이블과 Wi-Fi 로 두 번 잡혀도 하나로 알아보는 값."""
+        out = adb("shell", "getprop", "ro.serialno", serial=serial).stdout.decode("utf-8", "replace").strip()
+        return out or serial
+
+    def _extra_serials(self):
+        """아직 화면을 안 띄운 '다른' 기기들. 케이블 연결을 먼저 쓴다."""
+        alive = {k: p for k, p in self.extra_mirrors.items() if p.poll() is None}
+        self.extra_mirrors = alive
+        others = sorted((x for x in connected_serials() if x != self.mirror_serial), key=is_wifi)
+        if not others:
+            return []
+        seen = {self._hw_id(self.mirror_serial)} | set(alive)
+        found = []
+        for serial in others:
+            hw = self._hw_id(serial)
+            if hw not in seen:
+                seen.add(hw)
+                found.append((hw, serial))
+        return found
+
+    def _mirror_extras(self, tries=25):
+        extras = self._extra_serials()
+        if not extras:
+            return
+        hwnd = self._mirror_hwnd()
+        if not hwnd and tries and self.mirror_proc.poll() is None:   # 첫 창이 뜬 뒤에 그 옆에 놓는다
+            self.after(200, lambda: self._mirror_extras(tries - 1))
+            return
+        place = []
+        if hwnd:
+            from ctypes import wintypes
+            r = wintypes.RECT()
+            self._user32().GetWindowRect(hwnd, ctypes.byref(r))
+            x = min(r.right + 8, self.winfo_screenwidth() - 500)
+            place = [f"--window-x={max(0, x)}", f"--window-y={max(0, r.top + 31)}",
+                     f"--window-height={max(400, r.bottom - r.top - 39)}"]
+        for n, (hw, serial) in enumerate(extras, len(self.extra_mirrors) + 2):
+            proc = self.extra_mirrors[hw] = subprocess.Popen(
+                [find_scrcpy(), "-s", serial, "--window-title", f"화면 {n}", "--no-audio", *place,
+                 "--push-target=" + (self.settings.get("push_dir") or "/sdcard/Download").rstrip("/") + "/"],
+                creationflags=NOWIN)
+            self.extra_targets[hw] = (proc, serial)
+            self._pin_start(hw, proc, serial)
+        self.status.set(f"화면 {len(self.extra_mirrors) + 1}개를 띄웠어요. 녹화는 '폰 화면' 창만 돼요.")
 
     # ---------- 화면 녹화 ----------
     rec_path, rec_start, rec_stopping = None, 0.0, False
@@ -5094,8 +5455,8 @@ class App(tk.Tk):
 
     rec_frame, rec_frame_geo, REC_KEY = None, None, "#010203"
 
-    def _mirror_hwnd(self):
-        proc, u, found = self.mirror_proc, ctypes.windll.user32, []
+    def _mirror_hwnd(self, proc=None):
+        proc, u, found = proc or self.mirror_proc, ctypes.windll.user32, []
         if not proc or proc.poll() is not None:
             return None
         proto = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
@@ -5186,7 +5547,7 @@ class App(tk.Tk):
             self.mirror()
 
     # ---------- 미러링 창 '📌 고정' (항상 맨 위) ----------
-    pin_btn = None
+    overlays = None                      # 창마다 하나: None=첫 창('폰 화면'), 그 밖에는 기기 값
 
     def _user32(self):
         from ctypes import wintypes
@@ -5204,52 +5565,174 @@ class App(tk.Tk):
     def _set_topmost(self, u, hwnd, on):
         u.SetWindowPos(hwnd, ctypes.c_void_p(-1 if on else -2), 0, 0, 0, 0, 0x1 | 0x2 | 0x10)   # 크기·위치·포커스는 그대로
 
-    def _pin_start(self):
-        if self.pin_btn:
+    def _pin_start(self, key=None, proc=None, serial=None):
+        """미러링 창 하나에 '📌 고정'·'✍ 입력' 버튼을 붙인다. 인자가 없으면 첫 창('폰 화면')."""
+        if self.overlays is None:
+            self.overlays = {}
+        old = self.overlays.get(key)
+        if old:
+            if key is None:
+                return                                   # 첫 창은 다시 떠도 같은 버튼이 따라간다
+            old.proc, old.serial = (lambda: proc), (lambda: serial)
             return
+        ov = SimpleNamespace(panel=None, pin_key="pin_mirror" if key is None else "pin_mirror2",
+                             proc=(lambda: self.mirror_proc) if key is None else (lambda: proc),
+                             serial=(lambda: self.mirror_serial) if key is None else (lambda: serial))
+        self.overlays[key] = ov
         u = self._user32()
-        w = self.pin_btn = tk.Toplevel(self)
+        w = ov.pin = tk.Toplevel(self)
         w.withdraw()
         w.overrideredirect(True)
         w.attributes("-topmost", True)
         w.label = tk.Label(w, font=(FONT, 9, "bold"), cursor="hand2")
         w.label.pack(fill="both", expand=True)
-        w.label.bind("<ButtonRelease-1>", lambda e: self.toggle_pin())
+        w.label.bind("<ButtonRelease-1>", lambda e: self.toggle_pin(ov))
         w.update_idletasks()
         w.hwnd = u.GetParent(w.winfo_id()) or w.winfo_id()
         u.SetWindowLongW(w.hwnd, -20, u.GetWindowLongW(w.hwnd, -20) | 0x80 | 0x08000000)   # 작업 표시줄 X, 포커스 X
         w.geo = None
-        self._pin_paint()
-        self._pin_tick()
+        ov.type = self._type_button(u, ov)
+        self._pin_paint(ov)
+        self._pin_tick(key)
 
-    def _pin_paint(self):
-        on = bool(self.settings.get("pin_mirror"))
-        self.pin_btn.label.configure(text="📌 고정됨" if on else "📌 고정", bg=ACC if on else "#3a4154", fg="#ffffff")
+    # ---------- 미러링 창 옆 '✍ 입력' 칸 (버튼을 눌렀을 때만 나온다) ----------
+    def _type_button(self, u, ov):
+        w = tk.Toplevel(self)
+        w.withdraw()
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        w.label = tk.Label(w, text="✍ 입력", bg="#3a4154", fg="#ffffff", font=(FONT, 9, "bold"), cursor="hand2")
+        w.label.pack(fill="both", expand=True)
+        w.label.bind("<ButtonRelease-1>", lambda e: self.toggle_type_panel(ov))
+        w.update_idletasks()
+        w.hwnd = u.GetParent(w.winfo_id()) or w.winfo_id()
+        u.SetWindowLongW(w.hwnd, -20, u.GetWindowLongW(w.hwnd, -20) | 0x80 | 0x08000000)
+        w.geo = None
+        return w
 
-    def toggle_pin(self):
-        on = not self.settings.get("pin_mirror")
-        self._set_setting("pin_mirror", on)
-        self._pin_paint()
-        hwnd = self._mirror_hwnd()
+    def toggle_type_panel(self, ov):
+        if ov.panel:
+            self._type_close(ov)
+            return
+        d = ov.panel = tk.Toplevel(self)
+        d.withdraw()
+        d.overrideredirect(True)
+        d.attributes("-topmost", True)
+        d.configure(bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+        d.geo = None
+        head = tk.Frame(d, bg=PANEL)
+        head.pack(fill="x", padx=14, pady=(10, 6))
+        tk.Label(head, text="✍ 폰에 입력", bg=PANEL, fg=TEXT, font=(FONT, 12, "bold")).pack(side="left")
+        FlatButton(head, "✕", lambda: self._type_close(ov), kind="nav", padx=8, pady=2).pack(side="right")
+        d.box = tk.Text(d, width=24, height=5, wrap="char", bg=CARD, fg=TEXT, insertbackground=TEXT, relief="flat",
+                        font=(FONT, 14), padx=10, pady=8, highlightthickness=1, highlightbackground=LINE,
+                        highlightcolor=ACC, undo=True)
+        d.box.pack(fill="both", expand=True, padx=14)
+        row = tk.Frame(d, bg=PANEL)
+        row.pack(fill="x", padx=14, pady=(10, 4))
+        FlatButton(row, "입력", lambda: self.send_text(box=d.box, ov=ov)).pack(side="left", fill="x", expand=True)
+        FlatButton(row, "입력 + 전송", lambda: self.send_text(send=True, box=d.box, ov=ov), kind="primary").pack(
+            side="left", fill="x", expand=True, padx=(8, 0))
+        d.note = tk.Label(d, text=self.TYPE_HINT, bg=PANEL, fg=SUB, font=(FONT, 9), justify="left", anchor="w", wraplength=270)
+        d.note.pack(fill="x", padx=14, pady=(2, 10))
+
+        def enter(send):
+            self.send_text(send=send, box=d.box, ov=ov)
+            return "break"                               # 줄바꿈이 들어가지 않게
+        d.box.bind("<Return>", lambda e: enter(False))
+        d.box.bind("<Control-Return>", lambda e: enter(True))
+        d.box.bind("<Shift-Return>", lambda e: None)     # Shift+Enter 는 그냥 줄바꿈
+        d.box.bind("<Escape>", lambda e: self._type_close(ov))
+        d.box.bind("<Button-1>", lambda e: d.box.focus_force())
+        d.box.bind("<<Paste>>", lambda e: self._paste_in_box(ov.serial()))
+        ov.type.label.configure(bg=ACC)
+        self._type_place(ov)
+        d.after(80, lambda: d.winfo_exists() and d.box.focus_force())
+
+    TYPE_HINT = "Enter 입력 · Ctrl+Enter 전송 · Shift+Enter 줄바꿈"
+
+    def _type_close(self, ov):
+        d, ov.panel = ov.panel, None
+        if d:
+            d.destroy()
+        if ov.type.winfo_exists():
+            ov.type.label.configure(bg="#3a4154")
+
+    def _type_place(self, ov):
+        """입력 칸을 폰 화면 창의 오른쪽 아래 옆에 붙인다. 오른쪽에 자리가 없으면 왼쪽."""
+        from ctypes import wintypes
+        d, hwnd = ov.panel, self._mirror_hwnd(ov.proc())
+        if not (d and hwnd):
+            return
+        u, r = self._user32(), wintypes.RECT()
+        u.GetWindowRect(hwnd, ctypes.byref(r))
+        d.update_idletasks()
+        w, h = d.winfo_reqwidth(), d.winfo_reqheight()
+        left, right = self._monitor_span(u, hwnd)
+        x = r.right - 7 + 8                              # 창 가장자리의 안 보이는 여백 7px 을 뺀다
+        taken = False                                    # 오른쪽에 다른 미러링 창이 붙어 있으면 왼쪽에 놓는다
+        for other in self.overlays.values():
+            h2 = other is not ov and self._mirror_hwnd(other.proc())
+            if h2:
+                r2 = wintypes.RECT()
+                u.GetWindowRect(h2, ctypes.byref(r2))
+                taken = taken or r.right - 30 <= r2.left < x + w
+        if (taken or x + w > right) and r.left + 7 - 8 - w >= left:
+            x = r.left + 7 - 8 - w
+        x = max(left, min(x, right - w))                 # 양쪽 다 좁으면 화면 안에 걸친다
+        y = max(r.top, r.bottom - 7 - h)
+        if (x, y) != d.geo:
+            d.geo = (x, y)
+            d.geometry(f"{w}x{h}+{x}+{y}")
+        if d.state() == "withdrawn":
+            d.deiconify()
+
+    def _monitor_span(self, u, hwnd):
+        """그 창이 있는 모니터의 왼쪽·오른쪽 끝."""
+        from ctypes import wintypes
+
+        class Info(ctypes.Structure):
+            _fields_ = [("size", wintypes.DWORD), ("mon", wintypes.RECT), ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+        u.MonitorFromWindow.restype = ctypes.c_void_p
+        u.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        u.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(Info)]
+        i = Info()
+        i.size = ctypes.sizeof(Info)
+        if u.GetMonitorInfoW(u.MonitorFromWindow(hwnd, 2), ctypes.byref(i)):
+            return i.work.left, i.work.right
+        return 0, self.winfo_screenwidth()
+
+    def _pin_paint(self, ov):
+        on = bool(self.settings.get(ov.pin_key))
+        ov.pin.label.configure(text="📌 고정됨" if on else "📌 고정", bg=ACC if on else "#3a4154", fg="#ffffff")
+
+    def toggle_pin(self, ov):
+        on = not self.settings.get(ov.pin_key)
+        self._set_setting(ov.pin_key, on)
+        self._pin_paint(ov)
+        hwnd = self._mirror_hwnd(ov.proc())
         if hwnd:
             u = self._user32()
             self._set_topmost(u, hwnd, on)
-            self._set_topmost(u, self.pin_btn.hwnd, True)
-        self.status.set("📌 폰 화면 창을 맨 위에 고정했어요." if on else "고정을 풀었어요.")
+            self._set_topmost(u, ov.pin.hwnd, True)
+        self.status.set("📌 미러링 창을 맨 위에 고정했어요." if on else "고정을 풀었어요.")
 
-    def _pin_tick(self):
-        """'폰 화면' 제목 줄을 따라다닌다. 다른 창에 가려지면 버튼도 숨는다."""
-        w = self.pin_btn
-        if not w:
+    def _pin_tick(self, key):
+        """미러링 창의 제목 줄을 따라다닌다. 다른 창에 가려지면 버튼도 숨는다."""
+        ov = self.overlays.get(key)
+        if not ov:
             return
-        if not self.mirror_proc or self.mirror_proc.poll() is not None:
+        w, proc = ov.pin, ov.proc()
+        if not proc or proc.poll() is not None:
+            self._type_close(ov)
+            ov.type.destroy()
             w.destroy()
-            self.pin_btn = None
+            del self.overlays[key]
             return
         from ctypes import wintypes
-        u, hwnd, show = self._user32(), self._mirror_hwnd(), False
+        u, hwnd, show = self._user32(), self._mirror_hwnd(proc), False
         if hwnd and not u.IsIconic(hwnd):
-            if self.settings.get("pin_mirror") and not u.GetWindowLongW(hwnd, -20) & 0x8:
+            if self.settings.get(ov.pin_key) and not u.GetWindowLongW(hwnd, -20) & 0x8:
                 self._set_topmost(u, hwnd, True)             # 새로 뜬 창에도 고정을 이어 준다
                 self._set_topmost(u, w.hwnd, True)
             r = wintypes.RECT()
@@ -5260,12 +5743,19 @@ class App(tk.Tk):
             if show and (x, y) != w.geo:
                 w.geo = (x, y)
                 w.geometry(f"66x24+{x}+{y}")
-        if show and w.state() == "withdrawn":
-            w.deiconify()
-            self._set_topmost(u, w.hwnd, True)
-        elif not show and w.state() != "withdrawn":
-            w.withdraw()
-        self.after(150, self._pin_tick)
+                ov.type.geometry(f"60x24+{x + 70}+{y}")
+        for b in (w, ov.type):
+            if show and b.state() == "withdrawn":
+                b.deiconify()
+                self._set_topmost(u, b.hwnd, True)
+            elif not show and b.state() != "withdrawn":
+                b.withdraw()
+        if ov.panel:
+            if show:
+                self._type_place(ov)
+            elif ov.panel.state() != "withdrawn":
+                ov.panel.withdraw()
+        self.after(150, lambda: self._pin_tick(key))
 
     def mirror_only(self):
         """'폰 미러링' 바로가기(--mirror): 본창은 그대로 두고 폰 화면만 띄운다."""
@@ -5275,19 +5765,20 @@ class App(tk.Tk):
             if u.IsIconic(ctypes.c_void_p(hwnd)):
                 u.ShowWindow(ctypes.c_void_p(hwnd), 9)
             u.SetForegroundWindow(ctypes.c_void_p(hwnd))
+            self._mirror_extras()                           # 그사이 더 꽂은 기기가 있으면 마저 띄운다
             return
-        self.mirror()
+        self.mirror_all()
         if not (self.mirror_proc and self.mirror_proc.poll() is None):
             self.toast("폰을 못 찾았어요", "USB 연결을 확인한 뒤 '폰 미러링'을 다시 눌러 주세요.")
 
-    def send_text(self, send=False):
+    def send_text(self, send=False, box=None, ov=None):
         """입력칸의 글을 폰에 붙여 넣는다: 클립보드에 담고 → 미러링 창을 앞으로 → Ctrl+V → 다시 이 창으로.
-        send=True(Ctrl+Enter)면 붙인 뒤 폰의 '전송' 버튼(없으면 Enter)까지 누른다."""
-        text = self.send_var.get()
-        if not text:
+        send=True(Ctrl+Enter)면 붙인 뒤 폰의 '전송' 버튼(없으면 Enter)까지 누른다. box: 폰 옆 입력 칸에서 불렀으면 그 칸."""
+        text = box.get("1.0", "end-1c") if box else self.send_var.get()
+        if not text.strip():
             return
         user32 = ctypes.windll.user32
-        hwnd = user32.FindWindowW(None, "폰 화면")
+        hwnd = self._mirror_hwnd(ov.proc()) if ov else user32.FindWindowW(None, "폰 화면")
         if not hwnd:
             self.status.set("먼저 '화면 미러링'을 띄우고, 폰에서 글자 입력칸을 눌러 두세요.")
             return
@@ -5301,23 +5792,39 @@ class App(tk.Tk):
         key(0x12); key(0x12, True)                      # Alt 한 번: 다른 창을 앞으로 가져오기 허용
         user32.ShowWindow(hwnd, 9)
         user32.SetForegroundWindow(hwnd)
-        self.after(350, lambda: self._paste_then_back(key, send))
+        self.after(350, lambda: self._paste_then_back(key, send, box, ov))
 
-    def _paste_then_back(self, key, send=False):
+    def _paste_then_back(self, key, send=False, box=None, ov=None):
+        def note(text):
+            """결과를 본창 아래와, 폰 옆 입력 칸에서 불렀으면 그 칸에도 보여 준다."""
+            self.set_status(text)
+            self.after(0, lambda: box and ov.panel and ov.panel.box is box and
+                       ov.panel.note.configure(text=text))
         key(0x11); key(0x56); key(0x56, True); key(0x11, True)      # Ctrl+V
-        self.send_var.set("")
+        if box:
+            if box.winfo_exists():
+                box.delete("1.0", "end")
+        else:
+            self.send_var.set("")
         if send:
             def do_send():
-                serial = find_serial()
+                serial = (ov and ov.serial()) or find_serial()
                 if tap_send_button(serial):
-                    self.set_status("✔ 폰에 입력하고 '전송' 버튼을 눌렀어요")
+                    note("✔ 폰에 입력하고 '전송' 버튼을 눌렀어요")
                 else:                                    # 버튼을 못 찾으면 Enter 로
                     adb("shell", "input", "keyevent", "66", serial=serial)
-                    self.set_status("✔ 폰에 입력하고 Enter 를 보냈어요 ('전송' 버튼을 못 찾았어요)")
+                    note("✔ 폰에 입력하고 Enter 를 보냈어요 ('전송' 버튼을 못 찾았어요)")
             self.after(700, lambda: threading.Thread(target=do_send, daemon=True).start())
         else:
-            self.status.set("✔ 폰에 입력했어요 (글이 안 보이면 폰에서 글자 입력칸을 먼저 눌러 두세요)")
-        self.after(900, lambda: (self.focus_force(), self.send_entry.focus_set()))
+            note("✔ 폰에 입력했어요 (글이 안 보이면 폰에서 글자 입력칸을 먼저 눌러 두세요)")
+
+        def back():
+            if not box:
+                self.focus_force()
+                self.send_entry.focus_set()
+            elif box.winfo_exists():                     # 본창은 앞으로 나오지 않게 그 칸에만
+                box.focus_force()
+        self.after(900, back)
 
 
 def selftest(out):

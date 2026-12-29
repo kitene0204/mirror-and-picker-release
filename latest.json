@@ -1,8 +1,8 @@
 {
-  "version": "1.37.1",
+  "version": "1.37.2",
   "url": "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/picker.py",
-  "sha256": "7680efb0750a39fadbd1c46a9f09d1b26bb2dcabe362041baf69e7d7920524fd",
-  "notes": "- 보조 모니터: Windows 10 PC에서 \"준비하기\"를 해도 모니터가 안 생기던 문제를 고쳤어요. 이미 눌렀던 PC는 \"준비하기\"를 한 번 더 누르면 돼요.",
-  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.37.1/MirrorAndPick-Setup-1.37.1.exe",
-  "installer_sha256": "8a16c8265887909e21bcb462e0a37a173666a4bbd42d6efc4b1f1f3d81123801"
+  "sha256": "c0bd96bf676403df53cfa3a590e49721a9740046f0fb3ea6efc0caf0c2e8d667",
+  "notes": "- 보조 모니터: 화면이 하나뿐인 노트북에서 \"켜기\"가 실패하던 것을 앱이 스스로 \"확장\"으로 바꿔 해결해요.\n- 오류 안내 글자가 깨져 보이던 것을 고쳤어요.",
+  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.37.2/MirrorAndPick-Setup-1.37.2.exe",
+  "installer_sha256": "46d0670fd9f154504ea87983f1d013766ce8a29ff025b8bb4898ed4df6aad173"
 }

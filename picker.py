@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-APP_VERSION = "1.37.1"
+APP_VERSION = "1.37.2"
 # 자동 업데이트: 공개 저장소의 latest.json 을 확인한다 (DragShift 와 같은 방식)
 UPDATE_URL = "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/latest.json"
 

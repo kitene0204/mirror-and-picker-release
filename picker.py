@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-APP_VERSION = "1.35.1"
+APP_VERSION = "1.36.0"
 # 자동 업데이트: 공개 저장소의 latest.json 을 확인한다 (DragShift 와 같은 방식)
 UPDATE_URL = "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/latest.json"
 
@@ -5220,7 +5220,7 @@ class App(tk.Tk):
             creationflags=NOWIN)
         self.mirror_serial = serial
         self._pin_start()
-        self.status.set("폰 화면을 띄웠어요. 창을 클릭하고 PC 키보드로 치세요 (한글은 아래 '폰에 입력' 칸이 편해요).")
+        self.status.set("폰 화면을 띄웠어요. 창을 클릭하고 PC 키보드로 치세요 (한글은 옆의 '폰에 입력' 칸이 편해요).")
 
     # ---------- 두 대째 화면 (폰 + 패드) ----------
     mirror_serial = None
@@ -5593,9 +5593,11 @@ class App(tk.Tk):
         w.geo = None
         ov.type = self._type_button(u, ov)
         self._pin_paint(ov)
+        if key is None:                                  # '폰 화면' 창은 입력 칸도 처음부터 띄운다 (필요 없으면 ✕)
+            self.toggle_type_panel(ov, focus=False)      # 키보드는 미러링 창에 남겨 둔다
         self._pin_tick(key)
 
-    # ---------- 미러링 창 옆 '✍ 입력' 칸 (버튼을 눌렀을 때만 나온다) ----------
+    # ---------- 미러링 창 옆 '✍ 입력' 칸 ('폰 화면'은 처음부터, 두 대째는 버튼을 눌렀을 때) ----------
     def _type_button(self, u, ov):
         w = tk.Toplevel(self)
         w.withdraw()
@@ -5610,7 +5612,7 @@ class App(tk.Tk):
         w.geo = None
         return w
 
-    def toggle_type_panel(self, ov):
+    def toggle_type_panel(self, ov, focus=True):
         if ov.panel:
             self._type_close(ov)
             return
@@ -5647,7 +5649,8 @@ class App(tk.Tk):
         d.box.bind("<<Paste>>", lambda e: self._paste_in_box(ov.serial()))
         ov.type.label.configure(bg=ACC)
         self._type_place(ov)
-        d.after(80, lambda: d.winfo_exists() and d.box.focus_force())
+        if focus:
+            d.after(80, lambda: d.winfo_exists() and d.box.focus_force())
 
     TYPE_HINT = "Enter 입력 · Ctrl+Enter 전송 · Shift+Enter 줄바꿈"
 

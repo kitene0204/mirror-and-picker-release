@@ -16,14 +16,19 @@ from types import SimpleNamespace
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-APP_VERSION = "1.36.0"
+APP_VERSION = "1.37.0"
 # 자동 업데이트: 공개 저장소의 latest.json 을 확인한다 (DragShift 와 같은 방식)
 UPDATE_URL = "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/latest.json"
 
 REMOTE_DIRS = ["/sdcard/DCIM/Camera", "/sdcard/DCIM/Screenshots"]
 FROZEN = getattr(sys, "frozen", False)            # 설치파일로 깐 버전(exe)인지
 if FROZEN:                                        # 같이 설치한 adb·scrcpy 를 먼저 쓴다
-    os.environ["PATH"] = str(Path(sys.executable).parent / "scrcpy") + os.pathsep + os.environ.get("PATH", "")
+    os.environ["PATH"] = os.pathsep.join([str(Path(sys.executable).parent / d) for d in ("scrcpy", "ffmpeg")]
+                                         + [os.environ.get("PATH", "")])
+if "--monitor-server" in sys.argv:                 # 보조 모니터의 화면 전송 (monitor/panel.py 가 켠다)
+    from monitor import server
+    server.main(sys.argv[sys.argv.index("--monitor-server") + 1:])
+    sys.exit()
 CACHE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "PhonePhotoPicker"
 THUMB = 150
 CELL = THUMB + 16
@@ -1166,6 +1171,12 @@ class App(tk.Tk):
         self.dragging = False
         self.folder_var = tk.StringVar(value="전체")
 
+        self.settings = self._load_settings()
+        try:
+            from monitor.panel import Monitor
+            self.monitor = Monitor(self, sys.modules[__name__])
+        except ImportError:                       # picker.py 만 받은 옛 방식이거나 aiohttp 가 없다
+            self.monitor = None
         self._style()
         self._build()
         self.hk_msgs = queue.Queue()
@@ -1235,6 +1246,7 @@ class App(tk.Tk):
                           *((("🗂   정리", lambda: self.show_page("plan")),) if self.PLAN_HOME.exists() else ()),
                           ("⚙   자동화", lambda: self.show_page("auto")),
                           ("📱   화면 미러링", self.mirror_all),
+                          *((("🖥   보조 모니터", self.monitor.open),) if self.monitor else ()),
                           ("📶   무선 연결", self.wireless), ("⬆   업데이트", self.update_check)):
             b = FlatButton(side, text, cmd, kind="nav", anchor="w", padx=22, pady=5)
             b.pack(fill="x")
@@ -1540,7 +1552,8 @@ class App(tk.Tk):
 
     def _auto_update(self):
         """30분마다 새 버전 확인. 창을 숨겼거나 최소화했으면 바로 적용하고, 쓰는 중이면 알림만."""
-        if not self.busy and not self.album_busy and not self.rec_path and not self.rec_merging:
+        if not self.busy and not self.album_busy and not self.rec_path and not self.rec_merging \
+                and not (self.monitor and self.monitor.active()):          # 보조 모니터를 쓰는 중에는 끊지 않는다
             self.update_check(manual=False, apply=self.state() in ("withdrawn", "iconic"))
         self.after(self.UPDATE_MS, self._auto_update)
 
@@ -1662,6 +1675,8 @@ class App(tk.Tk):
             self.rec_path = None
             self._close_mirror(wait=True)
             self._stop_mic()
+        if self.monitor:
+            self.monitor.close()
         if self.tray:
             self.tray.close()
         super().destroy()
@@ -5836,6 +5851,7 @@ def selftest(out):
 
     def report():
         lines = [f"version={APP_VERSION}", f"adb={shutil.which('adb')}", f"scrcpy={find_scrcpy()}",
+                 f"ffmpeg={find_ffmpeg()}", f"monitor={bool(app.monitor)}",
                  f"icon={(Path(__file__).resolve().parent / 'assets' / 'icon.ico').exists()}",
                  f"tray={bool(app.tray and app.tray.ok)}", f"serial={bool(app.serial)}", f"photos={len(app.items)}"]
         Path(out).write_text("\n".join(lines), encoding="utf-8")

@@ -1,8 +1,8 @@
 {
-  "version": "1.37.0",
+  "version": "1.37.1",
   "url": "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/picker.py",
-  "sha256": "c1d826635b729bebb88e07193870fe58fc0fb7902e9205612327a8d41b790d07",
-  "notes": "- 새 기능 '보조 모니터': USB로 연결한 폰·태블릿을 PC의 확장 모니터로 써요. 폰을 터치해서 PC를 조작할 수도 있어요.\n- PC마다 처음 한 번 '준비하기'로 드라이버를 설치해요 (관리자 권한 필요).",
-  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.37.0/MirrorAndPick-Setup-1.37.0.exe",
-  "installer_sha256": "991d3f4facd25475052eef40116765007e4948a5ff179d52eeabb98fae338800"
+  "sha256": "7680efb0750a39fadbd1c46a9f09d1b26bb2dcabe362041baf69e7d7920524fd",
+  "notes": "- 보조 모니터: Windows 10 PC에서 \"준비하기\"를 해도 모니터가 안 생기던 문제를 고쳤어요. 이미 눌렀던 PC는 \"준비하기\"를 한 번 더 누르면 돼요.",
+  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.37.1/MirrorAndPick-Setup-1.37.1.exe",
+  "installer_sha256": "8a16c8265887909e21bcb462e0a37a173666a4bbd42d6efc4b1f1f3d81123801"
 }

@@ -1,8 +1,8 @@
 {
-  "version": "1.37.2",
+  "version": "1.39.1",
   "url": "https://raw.githubusercontent.com/kitene0204/mirror-and-picker-release/main/picker.py",
-  "sha256": "c0bd96bf676403df53cfa3a590e49721a9740046f0fb3ea6efc0caf0c2e8d667",
-  "notes": "- 보조 모니터: 화면이 하나뿐인 노트북에서 \"켜기\"가 실패하던 것을 앱이 스스로 \"확장\"으로 바꿔 해결해요.\n- 오류 안내 글자가 깨져 보이던 것을 고쳤어요.",
-  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.37.2/MirrorAndPick-Setup-1.37.2.exe",
-  "installer_sha256": "46d0670fd9f154504ea87983f1d013766ce8a29ff025b8bb4898ed4df6aad173"
+  "sha256": "01e6e2e4924e5f599b0a2d27154e0c13362bdea35f2250ba8de0429d60239c8b",
+  "notes": "- 정리 화면에서 새 사진을 AI(Claude 또는 Gemini)로 분류할 수 있어요. 분류 폴더 이름도 직접 정해요. Claude 는 분류 기능이 깔린 PC에서만 보여요.\n- \"폰에 입력\"이 당근처럼 입력칸을 눌러야 하는 앱에서도 들어가요.",
+  "installer_url": "https://github.com/kitene0204/mirror-and-picker-release/releases/download/v1.39.1/MirrorAndPick-Setup-1.39.1.exe",
+  "installer_sha256": "db0b94bdb022a76c0212b6759955873d3ad7150b5909db925d5dff3fa1f305ab"
 }
